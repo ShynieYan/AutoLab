@@ -1,0 +1,22 @@
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+dist/
+.env
+.idea/
+.codex/
+.pytest_cache/
+
+# Backend runtime state is user/test data, not release source.
+backend/workspace/
+
+# Local logs and temporary outputs.
+*.log
+*.tmp
+workspace/uploads/*
+workspace/experiments/*
+workspace/final_models/*
+!workspace/uploads/.gitkeep
+!workspace/experiments/.gitkeep
+!workspace/final_models/.gitkeep

@@ -1,0 +1,195 @@
+import { AlertTriangle, CheckCircle2, FileText, RefreshCcw, Trophy } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+
+import type { PageKey } from "../app/App";
+import { getAgentSession, getOptimizationInsights, getRunResult, getRunSummary } from "../api/client";
+import { StepPills } from "../components/StepPills";
+import { FeedbackState } from "../components/feedback/FeedbackState";
+import { metricLabel, modelLabel, searchBudgetLabel, taskTypeLabel, validationLabel } from "../components/presentation/displayLabels";
+import { describeTechnicalMessage } from "../components/presentation/userFacingError";
+import { AgentRunContextCard } from "../components/results/AgentRunContextCard";
+import { EvaluationOverview } from "../components/results/EvaluationOverview";
+import { ExperimentSourceCard } from "../components/results/ExperimentSourceCard";
+import { ModelEvaluationPanel } from "../components/results/ModelEvaluationPanel";
+import { OptimizationAdvisorCard } from "../components/results/OptimizationAdvisorCard";
+import { parameterRows } from "../components/results/parameterPresentation";
+import { availableResultTabs, initialResultTab, type ResultTab } from "../components/results/resultNavigation";
+import { useWorkflow } from "../stores/useWorkflow";
+import { workflowStore } from "../stores/workflowStore";
+import type { AgentSessionDetail, AnalysisReport, CompileFeedback, ExperimentRunResult, OptimizationInsight, ResultPresentationContext } from "../types/p0";
+
+type Props = { navigate: (page: PageKey) => void };
+
+const missingLabel = "历史实验未保存该信息";
+
+export function ExperimentResultPage({ navigate }: Props) {
+  const {
+    runStatus, result, summary, experimentSource,
+    evaluationArtifactsByModel, evaluationArtifactLoadingByModel, evaluationArtifactErrorByModel
+  } = useWorkflow();
+  const [activeTab, setActiveTab] = useState<ResultTab>("实验结论");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [insights, setInsights] = useState<OptimizationInsight[]>([]);
+  const [insightError, setInsightError] = useState<string | null>(null);
+  const [agentContext, setAgentContext] = useState<AgentSessionDetail | null>(null);
+
+  useEffect(() => {
+    if (!runStatus?.run_id || runStatus.status !== "completed") return;
+    setLoading(true); setError(null);
+    void getRunSummary(runStatus.run_id)
+      .then(workflowStore.setSummary)
+      .catch(async (reason) => {
+        if (reason instanceof Error && reason.message.includes("404")) {
+          workflowStore.setResult(await getRunResult(runStatus.run_id!));
+          setError("该历史实验没有聚合摘要，已安全降级为基础结果视图。");
+        } else setError(reason instanceof Error ? reason.message : "实验结果加载失败");
+      })
+      .finally(() => setLoading(false));
+  }, [runStatus?.run_id, runStatus?.status]);
+
+  useEffect(() => {
+    if (!runStatus?.run_id || runStatus.status !== "completed") return;
+    setInsightError(null);
+    void getOptimizationInsights(runStatus.run_id).then(setInsights)
+      .catch((reason) => setInsightError(reason instanceof Error ? reason.message : "优化建议加载失败"));
+  }, [runStatus?.run_id, runStatus?.status]);
+
+  useEffect(() => {
+    const sessionId = localStorage.getItem("autolab.agent.session_id");
+    if (!sessionId || !runStatus?.run_id) return;
+    void getAgentSession(sessionId).then((value) => {
+      setAgentContext(value.rounds.some((round) => round.run_id === runStatus.run_id) ? value : null);
+    }).catch(() => setAgentContext(null));
+  }, [runStatus?.run_id]);
+
+  const presentation = summary?.run.presentation ?? undefined;
+  const metric = presentation?.metric ?? result?.ranking[0]?.metric ?? missingLabel;
+  const bestRow = useMemo(() => result?.ranking.find((row) => row.model_id === result.best_model) ?? result?.ranking[0] ?? null, [result]);
+  const runFailed = runStatus?.status === "failed";
+  const visibleTabs = availableResultTabs(Boolean(result), Boolean(runFailed));
+
+  useEffect(() => {
+    if (!result && runFailed) setActiveTab(initialResultTab(false, true));
+  }, [result, runFailed]);
+
+  if (!runStatus) return <EmptyState navigate={navigate} />;
+
+  return <section className="studio-page">
+    <StepPills current="results" navigate={navigate} />
+    <header className="studio-page-header">
+      <span className="studio-kicker">实验结果</span>
+      <h1>{presentation?.experiment_name ?? result?.experiment_id ?? "实验结果"}</h1>
+      <p>结论、评估、设计依据和运行审计均来自后端保存的实验事实。</p>
+    </header>
+    <div className="studio-actions"><button className="secondary-button" type="button" onClick={() => navigate("history")}>返回实验历史</button></div>
+    {error ? <div className="studio-alert danger">{error}</div> : null}
+    {loading && !result ? <section className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在加载实验结果…</strong></section> : null}
+
+    {!result && runFailed ? <FeedbackState tone="danger" title="实验执行失败" description="实验没有生成可评估结果，运行审计仍保留后端返回的失败阶段和运行记录。" action={<button className="secondary-button" type="button" onClick={() => navigate("run")}>返回运行页</button>} /> : null}
+
+    {result || runFailed ? <>
+      <div className="studio-tabs" role="tablist" aria-label="实验结果内容">
+        {visibleTabs.map((tab) => <button key={tab} className={activeTab === tab ? "active" : ""} type="button" onClick={() => setActiveTab(tab)}>{tab}</button>)}
+      </div>
+      {result && activeTab === "实验结论" ? <ConclusionTab analysis={summary?.analysis ?? null} result={result} metric={metric} modelNames={summary?.model_display_names ?? {}} insights={insights} insightError={insightError}/> : null}
+      {result && activeTab === "模型评估" ? <EvaluationTab runId={runStatus.run_id!} result={result} summary={summary} metric={metric}/> : null}
+      {result && activeTab === "实验设计" ? <DesignTab source={experimentSource} presentation={presentation}/> : null}
+      {activeTab === "运行审计" ? <AuditTab result={result} compileFeedback={runStatus.compile_feedback ?? null} agentContext={agentContext} runId={runStatus.run_id ?? "未生成"} fallbackLogs={runStatus.log_lines} failedModelIds={runStatus.failed_models} modelNames={summary?.model_display_names ?? {}} navigate={navigate}/> : null}
+    </> : !loading ? <EmptyState navigate={navigate}/> : null}
+  </section>;
+}
+
+function ConclusionTab({ analysis, result, metric, modelNames, insights, insightError }: {
+  analysis: AnalysisReport | null; result: ExperimentRunResult; metric: string;
+  modelNames: Record<string, string>; insights: OptimizationInsight[]; insightError: string | null;
+}) {
+  const best = result.ranking.find((row) => row.model_id === result.best_model) ?? result.ranking[0] ?? null;
+  const warnings = analysis?.warnings ?? [];
+  return <div className="result-tab-stack">
+    <section className="studio-panel result-conclusion-card">
+      <div className="studio-section-heading"><div><span className="studio-kicker">算法分析结果 · 规则分析</span><h2>实验结论</h2></div><Trophy size={22}/></div>
+      <div className="studio-metric-strip">
+        <Metric label="推荐模型" value={best ? modelLabel(best.model_id, modelNames) : "暂无可用模型"}/>
+        <Metric label="核心指标" value={metricLabel(metric)}/>
+        <Metric label="最佳分数" value={formatScore(best?.score)}/>
+        <Metric label="目标状态" value={analysis ? recommendationLabel(analysis.recommendation) : "未设置量化实验目标"}/>
+      </div>
+      <p className="studio-note">{analysis?.summary ?? "该历史实验没有保存分析报告，模型排行仍可正常查看。"}</p>
+      {analysis?.reasons.length ? <section className="insight-section"><h3>主要依据</h3><ul className="insight-list">{analysis.reasons.slice(0, 3).map((item) => <li key={item.code}><CheckCircle2 size={16}/><span>{item.message}</span></li>)}</ul></section> : null}
+      <section className="insight-section"><h3>主要风险</h3>{warnings.length ? <ul className="insight-list warning-list">{warnings.slice(0, 3).map((item) => <li key={item.code}><AlertTriangle size={16}/><span>{item.message}</span></li>)}</ul> : <p className="insight-empty">当前分析未识别到需要优先处理的风险。</p>}</section>
+    </section>
+    <OptimizationAdvisorCard insights={insights} loading={false} error={insightError}/>
+  </div>;
+}
+
+function EvaluationTab({ runId, result, summary, metric }: { runId: string; result: ExperimentRunResult; summary: ReturnType<typeof useWorkflow>["summary"]; metric: string }) {
+  const { evaluationArtifactsByModel, evaluationArtifactLoadingByModel, evaluationArtifactErrorByModel } = useWorkflow();
+  const bestModel = result.best_model;
+  useEffect(() => {
+    if (bestModel && !evaluationArtifactsByModel[bestModel] && !evaluationArtifactLoadingByModel[bestModel] && !evaluationArtifactErrorByModel[bestModel]) void workflowStore.loadEvaluationArtifact(runId, bestModel);
+  }, [bestModel, evaluationArtifactsByModel, evaluationArtifactErrorByModel, evaluationArtifactLoadingByModel, runId]);
+  return <div className="result-tab-stack">
+    <section className="studio-panel">
+      <div className="studio-section-heading"><div><span className="studio-kicker">真实训练结果</span><h2>模型排行榜</h2></div></div>
+      {result.ranking.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>排名</th><th>模型</th><th>Macro F1</th><th>Accuracy</th><th>CV均值</th><th>CV标准差</th><th>训练耗时</th><th>状态</th></tr></thead><tbody>
+        {result.ranking.map((row) => { const scalar = summary?.evaluation_summary?.models.find((item) => item.model_id === row.model_id)?.scalar_metrics ?? {}; const stats = foldStats(result.metrics[row.model_id]?.best_fold_scores); return <tr key={row.model_id}><td>{row.rank}</td><td>{modelLabel(row.model_id, summary?.model_display_names)}</td><td>{formatScore(scalar.macro_f1 ?? (row.metric === "macro_f1" ? row.score : null))}</td><td>{formatScore(scalar.accuracy)}</td><td>{formatScore(stats.mean ?? row.score)}</td><td>{formatScore(stats.std)}</td><td>{row.fit_time_sec.toFixed(2)} 秒</td><td>{row.model_id === result.best_model ? "最佳模型" : "完成"}</td></tr>; })}
+      </tbody></table></div> : <p className="insight-empty">没有成功完成训练的模型。</p>}
+    </section>
+    <FlashConstraintResult result={result} modelNames={summary?.model_display_names ?? {}}/>
+    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">交叉验证</span><h2>验证稳定性</h2></div></div><div className="validation-stability-list">{result.ranking.map((row) => { const scores = numericScores(result.metrics[row.model_id]?.best_fold_scores); const stats = foldStats(scores); return <article key={row.model_id}><strong>{modelLabel(row.model_id, summary?.model_display_names)}</strong><span>Mean {formatScore(stats.mean)}</span><span>Std {formatScore(stats.std)}</span><div>{scores.map((score, index) => <small key={index}>Fold {index + 1}：{formatScore(score)}</small>)}</div></article>; })}</div></section>
+    <EvaluationOverview summary={summary?.evaluation_summary ?? null}/>
+    {result.ranking.map((row) => {
+      const light = summary?.evaluation_summary?.models.find((item) => item.model_id === row.model_id) ?? null;
+      const params = parameterRows(row.best_params);
+      return <section className="studio-panel" key={row.model_id}><div className="studio-section-heading"><div><h3>{modelLabel(row.model_id, summary?.model_display_names)}</h3><p>最佳参数以训练结果原值展示。</p></div></div>{params.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>参数</th><th>取值</th></tr></thead><tbody>{params.map((item) => <tr key={item.name}><td><code>{item.name}</code></td><td>{item.value}</td></tr>)}</tbody></table></div> : <p className="studio-note">该模型没有保存可展示的最佳参数。</p>}<ModelEvaluationPanel modelId={row.model_id} summary={light} response={evaluationArtifactsByModel[row.model_id] ?? null} loading={evaluationArtifactLoadingByModel[row.model_id] ?? false} error={evaluationArtifactErrorByModel[row.model_id] ?? null} onLoad={() => void workflowStore.loadEvaluationArtifact(runId, row.model_id)}/></section>;
+    })}
+  </div>;
+}
+
+function FlashConstraintResult({ result, modelNames }: { result: ExperimentRunResult; modelNames: Record<string, string> }) {
+  const raw = result.metrics._deployment_constraints;
+  if (!raw || typeof raw !== "object") return null;
+  const report = raw as { flash_limit_enabled?: boolean; flash_limit_kb?: number | null; flash_evaluations?: Record<string, { actual_flash_kb?: number; limit_kb?: number | null; satisfied?: boolean; measurement?: string }> };
+  if (!report.flash_limit_enabled) return null;
+  const rows = Object.entries(report.flash_evaluations ?? {});
+  return <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">设备部署约束</span><h2>Flash 存储检查</h2><p>测量对象为模型推理所需的完整序列化部署对象；超限模型不进入最终排名。</p></div></div><div className="studio-metric-strip"><Metric label="Flash 上限" value={`${report.flash_limit_kb ?? "未记录"} KB`}/><Metric label="检查模型" value={rows.length}/><Metric label="过滤模型" value={rows.filter(([, item]) => item.satisfied === false).length}/></div>{rows.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>模型</th><th>实际 Flash</th><th>限制</th><th>状态</th><th>过滤原因</th></tr></thead><tbody>{rows.map(([modelId, item]) => <tr key={modelId}><td>{modelLabel(modelId, modelNames)}</td><td>{item.actual_flash_kb ?? "未记录"} KB</td><td>{item.limit_kb ?? report.flash_limit_kb ?? "未记录"} KB</td><td>{item.satisfied === false ? "已过滤" : "满足约束"}</td><td>{item.satisfied === false ? `实际 Flash ${item.actual_flash_kb} KB 超过部署限制 ${item.limit_kb ?? report.flash_limit_kb} KB` : "—"}</td></tr>)}</tbody></table></div> : <p className="studio-note">尚未产生可测量的模型部署对象。</p>}</section>;
+}
+
+function DesignTab({ source, presentation }: { source: ReturnType<typeof useWorkflow>["experimentSource"]; presentation: ResultPresentationContext | undefined }) {
+  if (source) return <ExperimentSourceCard source={source}/>;
+  return <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">历史兼容视图</span><h2>实验设计</h2></div></div><div className="studio-metric-strip">
+    <Metric label="数据集" value={presentation?.dataset_name ?? presentation?.dataset_id ?? missingLabel}/>
+    <Metric label="任务类型" value={taskTypeLabel(presentation?.task_type)}/>
+    <Metric label="目标变量" value={presentation?.target ?? missingLabel}/>
+    <Metric label="验证策略" value={validationLabel(presentation?.validation)}/>
+    <Metric label="搜索预算" value={searchBudgetLabel(presentation?.search_budget)}/>
+  </div><p className="studio-note">该实验没有保存 Confirmed Plan，页面仅展示后端能够恢复的事实，不进行前端推断。</p></section>;
+}
+
+function AuditTab({ result, compileFeedback, agentContext, runId, fallbackLogs, failedModelIds, modelNames, navigate }: { result: ExperimentRunResult | null; compileFeedback: CompileFeedback | null; agentContext: AgentSessionDetail | null; runId: string; fallbackLogs: string[]; failedModelIds: string[]; modelNames: Record<string, string>; navigate: (page: PageKey) => void }) {
+  const logs = result?.logs.length ? result.logs : fallbackLogs;
+  const failedModels = result?.failed_models ?? failedModelIds.map((modelId) => ({ model_id: modelId, error: "后端未提供该模型的详细失败原因。" }));
+  return <div className="result-tab-stack">
+    {!result ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">失败摘要</span><h2>实验未生成可评估结果</h2></div></div><div className="studio-metric-strip"><Metric label="运行编号" value={runId}/><Metric label="失败模型" value={failedModels.length}/></div><p className="studio-note">请先根据下方运行记录检查失败原因；修改方案需要返回详细方案或实验设计。</p><div className="studio-actions"><button className="secondary-button" type="button" onClick={() => navigate("run")}>返回运行页</button><button className="secondary-button" type="button" onClick={() => navigate("plan")}>返回详细方案</button></div></section> : null}
+    {agentContext ? <AgentRunContextCard detail={agentContext} runId={runId}/> : null}
+    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">编译与执行</span><h2>执行一致性</h2></div></div>
+      {compileFeedback ? <div className="studio-metric-strip"><Metric label="方案模型数" value={compileFeedback.recommended_models.length}/><Metric label="实际执行模型数" value={compileFeedback.executed_models.length}/><Metric label="过滤模型数" value={compileFeedback.filtered_models.length}/><Metric label="验证调整数" value={compileFeedback.validation_adjustments.length}/></div> : <p className="studio-note">该历史实验未保存编译反馈。</p>}
+    </section>
+    {compileFeedback?.validation_adjustments.length ? <section className="studio-panel"><h2>验证策略差异</h2><div className="audit-difference-list">{compileFeedback.validation_adjustments.map((item) => <AuditDifference key={item.field} label={item.field === "validation.strategy" ? "验证策略" : "分组字段"} planned={validationLabel(item.original_value)} actual={validationLabel(item.compiled_value)} reason={item.reason} impact="数据划分方法发生变化，可能改变评估语义和结果可比性。" advice="涉及主体隔离时请停止使用该结果，并返回实验设计选择可真实执行的分组验证。" />)}</div></section> : null}
+    {compileFeedback?.filtered_models.length ? <section className="studio-panel"><h2>模型过滤差异</h2><div className="audit-difference-list">{compileFeedback.filtered_models.map((item) => <AuditDifference key={item.id} label={item.display_name || modelLabel(item.id, modelNames)} planned="计划执行" actual="未执行" reason={item.reason} impact="实际模型比较范围缩小，最佳模型只从剩余模型中产生。" advice="确认剩余模型满足实验目的；否则调整依赖、资源约束或模型范围后重新运行。" />)}</div></section> : null}
+    <details className="studio-panel audit-raw-logs"><summary><FileText size={18}/>技术日志（{logs.length}条）</summary><pre className="studio-log-block">{logs.length ? logs.join("\n") : "该实验没有保存运行日志。"}</pre></details>
+    {failedModels.length ? <section className="studio-panel"><h2>失败模型</h2><ul className="insight-list warning-list">{failedModels.map((item) => { const error = describeTechnicalMessage(item.error, "该模型训练未完成，请查看技术日志或重新运行实验。"); return <li key={item.model_id}><AlertTriangle size={16}/><span><strong>{modelLabel(item.model_id, modelNames)}</strong>：{error.message}{error.nextStep ? ` 下一步：${error.nextStep}` : ""}</span></li>; })}</ul></section> : null}
+  </div>;
+}
+function AuditDifference({ label, planned, actual, reason, impact, advice }: { label: string; planned: string; actual: string; reason: string; impact: string; advice: string }) { return <article><strong>{label}</strong><span><b>方案值</b>{planned}</span><span><b>实际执行值</b>{actual}</span><p><b>调整原因</b>{reason}</p><p><b>影响</b>{impact}</p><p><b>建议操作</b>{advice}</p></article>; }
+
+function EmptyState({ navigate, failed = false }: { navigate: (page: PageKey) => void; failed?: boolean }) {
+  return <section className="studio-panel empty-state"><FileText size={28}/><h2>{failed ? "实验执行失败" : "还没有可查看的实验结果"}</h2><p>{failed ? "请在运行审计中查看失败原因。" : "请先完成实验方案确认并运行实验。"}</p><button className="primary-button" type="button" onClick={() => navigate("feature")}>返回实验设计</button></section>;
+}
+
+function Metric({ label, value }: { label: string; value: string | number }) { return <div className="studio-metric"><span>{label}</span><strong>{value}</strong></div>; }
+function formatScore(value?: number | null) { return typeof value === "number" && Number.isFinite(value) ? value.toFixed(4) : "暂无"; }
+function numericScores(value: unknown) { return Array.isArray(value) ? value.filter((item): item is number => typeof item === "number" && Number.isFinite(item)) : []; }
+function foldStats(value: unknown) { const scores = numericScores(value); if (!scores.length) return { mean: null, std: null }; const mean = scores.reduce((sum, item) => sum + item, 0) / scores.length; const std = Math.sqrt(scores.reduce((sum, item) => sum + (item - mean) ** 2, 0) / scores.length); return { mean, std }; }
+function recommendationLabel(value: AnalysisReport["recommendation"]) { return ({ save_model: "建议保存模型", accept_with_warning: "满足性能要求，但需关注风险", optimize: "建议继续优化", review_risk: "建议先复核风险", no_valid_model: "暂无有效模型" } as Record<string, string>)[value]; }
