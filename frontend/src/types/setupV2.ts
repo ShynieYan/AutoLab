@@ -19,7 +19,11 @@ export type TargetDistributionItem = {
 };
 
 export type DatasetFacts = {
-  task_type: "binary_classification" | "multiclass_classification" | "regression" | "unknown";
+  task_type:
+    | "binary_classification"
+    | "multiclass_classification"
+    | "regression"
+    | "unknown";
   task_type_label: string;
   target_column: string | null;
   sample_count: number;
@@ -120,8 +124,16 @@ export type PlanPreviewV2Request = {
   previous_revision?: number | null;
 };
 
-export type PlanStatus = "draft" | "confirmed" | "running" | "completed" | "failed" | "stale" | "expired";
-export type SetupExecutionStatus = "idle" | "starting" | "running" | "completed" | "failed";
+export type PlanStatus =
+  | "draft"
+  | "confirmed"
+  | "running"
+  | "completed"
+  | "failed"
+  | "stale"
+  | "expired";
+export type SetupExecutionStatus =
+  "idle" | "starting" | "running" | "completed" | "failed";
 export type CapabilityStatus = "supported" | "adjusted" | "unsupported";
 
 export type CapabilityItem = {
@@ -184,11 +196,19 @@ export type SetupStage = "analysis" | "settings" | "confirmation";
 export type ConfirmationStatus = "draft" | "ready" | "confirmed";
 export type ExecutionMode = "single_run" | "agent_optimization";
 
+export type OptimizationTemplate =
+  "performance" | "stability" | "minority" | "deployment" | "custom";
+export type OptimizationStrength = "quick" | "standard" | "advanced";
+
 export type AgentOptimizationDraft = {
+  template: OptimizationTemplate;
+  strength: OptimizationStrength;
   targetValue: number | null;
   maxRounds: number;
   maxTotalTrials: number;
   maxRuntimeMinutes: number;
+  considerModelSize: boolean;
+  considerStability: boolean;
   mutableFields: string[];
   authorizationConfirmed: boolean;
 };

@@ -1,7 +1,9 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+from typing import Optional
 
 from app.agent.schemas import AgentDryRunResponse, AgentSession, AgentSessionCreateRequest, AgentSessionDetail
 from app.agent.service import AgentServiceError, default_agent_service
+from app.agent.store import default_session_store
 
 
 router = APIRouter()
@@ -10,6 +12,14 @@ router = APIRouter()
 def handle(call):
     try: return call()
     except AgentServiceError as exc: raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+
+
+@router.get("/sessions", response_model=list[AgentSession])
+def list_sessions(
+    confirmed_plan_id: str = Query(..., min_length=1),
+    status: Optional[str] = None,
+):
+    return default_session_store.list_plan(confirmed_plan_id, status)
 
 
 @router.post("/sessions", response_model=AgentSession)

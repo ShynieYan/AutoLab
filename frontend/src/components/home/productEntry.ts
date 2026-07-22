@@ -1,6 +1,6 @@
 export const structuredTableProductEntry = {
   id: "structured_table_experiment",
-  label: "结构化表格实验",
+  label: "新建自动优化任务",
   destination: "feature" as const
 };
 

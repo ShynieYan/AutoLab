@@ -1,4 +1,4 @@
-from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
+from sklearn.model_selection import GroupKFold, KFold, LeaveOneGroupOut, StratifiedKFold
 
 from app.automl.config_schema import ExperimentConfig
 
@@ -23,5 +23,8 @@ def build_splitter(config: ExperimentConfig):
 
     if strategy == "group_k_fold":
         return GroupKFold(n_splits=n_splits)
+
+    if strategy == "leave_one_group_out":
+        return LeaveOneGroupOut()
 
     raise ValueError(f"Unsupported Sprint3.2-A validation strategy: {strategy} for {config.task.type}")

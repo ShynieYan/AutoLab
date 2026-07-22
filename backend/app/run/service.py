@@ -15,6 +15,7 @@ from app.planner.schemas import ExperimentPlan, ValidationResult
 from app.run.schemas import ConfirmedPlan, ExperimentMetadata, RunStatus
 from app.setup.schemas import ConfirmedPlan as SetupConfirmedPlan
 from app.run.store import InMemoryRunStore, default_run_store
+from app.delivery.reproducibility import build_run_evidence
 
 
 def start_run(
@@ -27,6 +28,7 @@ def start_run(
     execution_mode: Optional[str] = None,
     confirmed_at: Optional[datetime] = None,
     confirmed_plan_snapshot: Optional[SetupConfirmedPlan] = None,
+    reproduction_of_run_id: Optional[str] = None,
 ) -> ExperimentRunResult:
     confirmed = _coerce_confirmed_plan(confirmed_plan)
     plan = confirmed.plan
@@ -49,6 +51,7 @@ def start_run(
             models=[model.id for model in plan.models.included],
             search_budget=plan.trial_budget,
         ),
+        reproduction_of_run_id=reproduction_of_run_id,
     )
     store.set_status(record.run_id, RunStatus.RUNNING, "Run started.")
 
@@ -69,15 +72,28 @@ def start_run(
         compile_result = compile_plan(plan, validation)
         store.set_compile_feedback(record.run_id, compile_result.feedback)
         _append_compile_feedback_logs(record.run_id, compile_result.feedback, store)
+        yaml_text = render_experiment_yaml(compile_result.config)
         experiment_yaml_path = _write_experiment_yaml(
             store.run_dir(record.run_id),
-            render_experiment_yaml(compile_result.config),
+            yaml_text,
         )
         store.set_experiment_yaml_path(record.run_id, experiment_yaml_path)
+        store.set_reproducibility(record.run_id, build_run_evidence(plan, compile_result.config, yaml_text))
+        # Lazy import avoids a package initialization cycle when Lineage is queried directly.
+        from app.delivery.lineage import LineageService
+        LineageService(store).record_run(record.run_id)
 
         bundle = run_experiment_with_artifacts(str(experiment_yaml_path))
         store.set_result(record.run_id, bundle.result)
         _save_artifacts_safely(record.run_id, bundle.artifacts, bundle.artifact_failures, artifact_store)
+        from app.delivery.schemas import EntityReference
+        lineage = LineageService(store)
+        for model_id in bundle.artifacts:
+            lineage._edge(
+                EntityReference(entity_type="run", entity_id=record.run_id),
+                EntityReference(entity_type="evaluation", entity_id=f"{record.run_id}:{model_id}"),
+                "evaluated_by", "Evaluation Artifact Store",
+            )
         return bundle.result
     except Exception as exc:
         error = str(exc)

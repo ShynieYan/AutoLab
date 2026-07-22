@@ -67,8 +67,10 @@ def test_run_service_uses_bundle_and_keeps_run_record_result_compatible(tmp_path
             "confirmed_plan_snapshot", "experiment_plan_snapshot", "experiment_metadata",
             "created_time",
                 "timeline_events",
-                "execution_mode",
-            }
+                    "execution_mode",
+                    "reproduction_of_run_id",
+                    "reproducibility",
+                }
     saved = artifact_store.get_run_artifacts(record.run_id)
     assert saved["random_forest"].detail_level == "full"
     assert saved["logistic_regression"].detail_level == "light"

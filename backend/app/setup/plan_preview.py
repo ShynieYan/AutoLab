@@ -81,6 +81,7 @@ def build_plan_preview_v2(
         constraint_valid=controlled_review.validation.valid,
         issues=issues,
         risks=authoritative_review.risks,
+        reproduction_of_run_id=request.reproduction_of_run_id,
     )
 
 

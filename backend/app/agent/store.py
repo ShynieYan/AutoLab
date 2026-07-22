@@ -72,6 +72,12 @@ class AgentSessionStore(JsonEntityStore[AgentSession]):
             raise VersionConflictError(f"Expected version {expected_version}, found {current.session_version}.")
         return self.save(session.session_id, session.model_copy(update={"session_version": expected_version + 1}))
 
+    def list_plan(self, plan_id: str, status: Optional[str] = None) -> list[AgentSession]:
+        values = [item for item in self.list() if item.confirmed_plan_id == plan_id]
+        if status:
+            values = [item for item in values if item.status == status]
+        return sorted(values, key=lambda item: item.created_at, reverse=True)
+
 
 class AgentRoundStore(JsonEntityStore[AgentRound]):
     def __init__(self, root: Optional[Path] = None):

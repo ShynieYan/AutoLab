@@ -19,13 +19,17 @@ export function createSetupSession(dataset: DatasetSummary, review: AIReview | n
     executionStatus: "idle",
     confirmationStatus: "draft",
     currentStage: "analysis",
-    executionMode: "single_run",
+    executionMode: "agent_optimization",
     agentOptimizationDraft: {
+      template: "performance",
+      strength: "standard",
       targetValue: null,
       maxRounds: 3,
       maxTotalTrials: 100,
       maxRuntimeMinutes: 120,
-      mutableFields: ["models", "search_space", "trial_allocation", "model_complexity"],
+      considerModelSize: false,
+      considerStability: true,
+      mutableFields: ["models", "search_space", "trial_allocation", "model_complexity", "class_imbalance"],
       authorizationConfirmed: false
     }
   };

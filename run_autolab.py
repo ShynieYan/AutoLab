@@ -1,4 +1,5 @@
 ﻿import os
+import json
 import signal
 import socket
 import subprocess
@@ -6,6 +7,7 @@ import sys
 import time
 import traceback
 import urllib.request
+import urllib.parse
 import webbrowser
 from pathlib import Path
 
@@ -18,6 +20,7 @@ BACKEND_PORT = 8011
 FRONTEND_PORT = 5176
 FRONTEND_URL = f"http://127.0.0.1:{FRONTEND_PORT}/"
 BACKEND_HEALTH_URL = f"http://127.0.0.1:{BACKEND_PORT}/health"
+BACKEND_OPENAPI_URL = f"http://127.0.0.1:{BACKEND_PORT}/openapi.json"
 STARTUP_ERROR_LOG = ROOT_DIR / "autolab_startup_error.log"
 
 
@@ -225,6 +228,82 @@ def url_is_ready(url: str) -> bool:
         return False
 
 
+def backend_is_ready() -> bool:
+    """Require the Agent V2 API, not merely an older health endpoint."""
+    try:
+        with urllib.request.urlopen(BACKEND_HEALTH_URL, timeout=5) as response:
+            health = json.load(response)
+        validation_strategies = health.get("capabilities", {}).get("validation_strategies", [])
+        if "leave_one_group_out" not in validation_strategies:
+            return False
+        with urllib.request.urlopen(BACKEND_OPENAPI_URL, timeout=5) as response:
+            schema = json.load(response)
+        schemas = schema.get("components", {}).get("schemas", {})
+        goal = schemas.get("ExperimentGoal", {}).get("properties", {})
+        templates = goal.get("optimization_template", {}).get("enum", [])
+        return "AgentSessionCreateRequest" in schemas and {
+            "performance", "stability", "minority", "deployment"
+        }.issubset(set(templates))
+    except Exception:
+        return False
+
+
+def is_autolab_backend() -> bool:
+    """Only permit automatic restart when the listener identifies as AutoLab."""
+    try:
+        with urllib.request.urlopen(BACKEND_OPENAPI_URL, timeout=5) as response:
+            schema = json.load(response)
+        return schema.get("info", {}).get("title") == "AI Algorithm Lab API"
+    except Exception:
+        return False
+
+
+def stop_outdated_backend() -> bool:
+    if not is_windows() or not is_autolab_backend():
+        return False
+    command = [
+        "powershell.exe", "-NoProfile", "-Command",
+        f"$c=Get-NetTCPConnection -LocalPort {BACKEND_PORT} -State Listen -ErrorAction SilentlyContinue; "
+        "if($c){$p=$c.OwningProcess; Stop-Process -Id $p -Force; Write-Output $p}",
+    ]
+    completed = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    if completed.returncode != 0 or not completed.stdout.strip():
+        return False
+    print(f"[run] stopped outdated AutoLab backend process {completed.stdout.strip()}")
+    deadline = time.time() + 10
+    while time.time() < deadline and port_is_listening("127.0.0.1", BACKEND_PORT):
+        time.sleep(0.25)
+    return not port_is_listening("127.0.0.1", BACKEND_PORT)
+
+
+def frontend_is_ready() -> bool:
+    """Verify the Vite page and its entry module, not only an open port."""
+    try:
+        with urllib.request.urlopen(FRONTEND_URL, timeout=3) as response:
+            html = response.read().decode("utf-8", errors="replace")
+            if response.status < 200 or response.status >= 300:
+                return False
+            if '<div id="root"></div>' not in html or '/src/main.tsx' not in html:
+                return False
+
+        entry_url = urllib.parse.urljoin(FRONTEND_URL, "/src/main.tsx")
+        with urllib.request.urlopen(entry_url, timeout=5) as response:
+            entry = response.read().decode("utf-8", errors="replace")
+            return 200 <= response.status < 300 and "ReactDOM.createRoot" in entry
+    except Exception:
+        return False
+
+
+def open_frontend() -> bool:
+    # A unique query and a new tab avoid reusing a stale blank Vite document.
+    launch_url = f"{FRONTEND_URL}?autolab_start={int(time.time())}"
+    print(f"[ready] opening {launch_url}")
+    opened = webbrowser.open(launch_url, new=2, autoraise=True)
+    if not opened:
+        print(f"[ready] browser did not open automatically; open this URL manually: {launch_url}")
+    return opened
+
+
 def port_is_listening(host: str, port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(1)
@@ -258,19 +337,23 @@ def main() -> int:
     try:
         ensure_backend_env()
         ensure_frontend_env()
-        if url_is_ready(BACKEND_HEALTH_URL):
+        if backend_is_ready():
             print(f"[run] backend already available at {BACKEND_HEALTH_URL}; reusing it")
         elif port_is_listening("127.0.0.1", BACKEND_PORT):
-            raise RuntimeError(
-                f"port {BACKEND_PORT} is already in use, but {BACKEND_HEALTH_URL} did not return 2xx. "
-                "Stop the process occupying this port or change BACKEND_PORT in run_autolab.py."
-            )
+            if not stop_outdated_backend():
+                raise RuntimeError(
+                    f"port {BACKEND_PORT} is occupied by a process that cannot be safely identified as AutoLab. "
+                    "Stop that process or change BACKEND_PORT in run_autolab.py."
+                )
+            backend_process = start_backend()
+            if not wait_for_url(BACKEND_HEALTH_URL) or not backend_is_ready():
+                raise RuntimeError(f"updated backend did not become ready: {BACKEND_HEALTH_URL}")
         else:
             backend_process = start_backend()
-            if not wait_for_url(BACKEND_HEALTH_URL):
+            if not wait_for_url(BACKEND_HEALTH_URL) or not backend_is_ready():
                 raise RuntimeError(f"backend did not become ready: {BACKEND_HEALTH_URL}")
 
-        if url_is_ready(FRONTEND_URL):
+        if frontend_is_ready():
             print(f"[run] frontend already available at {FRONTEND_URL}; reusing it")
         elif port_is_listening("127.0.0.1", FRONTEND_PORT):
             raise RuntimeError(
@@ -279,11 +362,10 @@ def main() -> int:
             )
         else:
             frontend_process = start_frontend()
-            if not wait_for_url(FRONTEND_URL):
+            if not wait_for_url(FRONTEND_URL) or not frontend_is_ready():
                 raise RuntimeError(f"frontend did not become ready: {FRONTEND_URL}")
 
-        print(f"[ready] opening {FRONTEND_URL}")
-        webbrowser.open(FRONTEND_URL)
+        open_frontend()
 
         if backend_process is None and frontend_process is None:
             print("[ready] AutoLab is already running; opened the existing workspace.")

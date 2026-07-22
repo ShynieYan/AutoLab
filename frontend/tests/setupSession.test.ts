@@ -13,7 +13,9 @@ test("setupSession包含完整阶段状态且默认采用AI辅助设计", () => 
   assert.equal(session.dataset, dataset);
   assert.equal(session.aiReview, review);
   assert.equal(session.controlMode, "hybrid");
-  assert.equal(session.executionMode, "single_run");
+  assert.equal(session.executionMode, "agent_optimization");
+  assert.equal(session.agentOptimizationDraft.strength, "standard");
+  assert.equal(session.agentOptimizationDraft.maxTotalTrials, 100);
   assert.equal(session.agentOptimizationDraft.maxRounds, 3);
   assert.equal(session.agentOptimizationDraft.authorizationConfirmed, false);
   assert.equal(session.currentStage, "analysis");

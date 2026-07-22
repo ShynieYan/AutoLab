@@ -35,7 +35,7 @@ export function confirmedPlanAction(
   if (status === "starting" || status === "running") return { action: "view_run", label: "返回运行", disabled: false };
   return {
     action: "start",
-    label: mode === "agent_optimization" ? "确认授权并开始自主优化" : "开始实验",
+    label: mode === "agent_optimization" ? "启动自动优化任务" : "仅运行一次",
     disabled: false,
   };
 }

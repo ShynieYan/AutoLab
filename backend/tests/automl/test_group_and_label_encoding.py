@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 
 import numpy as np
 import pandas as pd
@@ -9,7 +10,7 @@ from app.automl.runner import run_config_with_artifacts
 from app.automl.validation import build_splitter
 from app.planner.plan_compiler import compile_plan
 from app.planner.schemas import ValidationResult, ValidationSummary
-from tests.automl.test_runner_evaluation_integration import _classification_config
+from tests.automl.test_runner_evaluation_integration import _classification_config, _regression_config
 from tests.planner.factories import make_plan
 
 
@@ -71,3 +72,70 @@ def test_xgboost_accepts_string_multiclass_target(tmp_path: Path) -> None:
     result = run_config_with_artifacts(_classification_config(path, ["xgboost_classifier"], subtype="multiclass"), tmp_path / "xgb.yaml").result
     assert [item.model_id for item in result.ranking] == ["xgboost_classifier"]
     assert not result.failed_models
+
+
+def test_leave_one_group_out_classification_runs_every_group_and_restores_labels(tmp_path: Path) -> None:
+    path = tmp_path / "logo-classification.csv"
+    groups = np.repeat([f"patient_{index}" for index in range(6)], 4)
+    labels = np.tile(["case", "control", "case", "control"], 6)
+    values = np.arange(len(groups), dtype=float)
+    pd.DataFrame({"x1": values, "x2": values % 3, "patient_id": groups, "target": labels}).to_csv(path, index=False)
+    config = _classification_config(path, ["logistic_regression"])
+    config.data.group = "patient_id"
+    config.validation.strategy = "leave_one_group_out"
+    config.validation.group_column = "patient_id"
+    config.data.features.append("patient_id")  # Engine must enforce exclusion even for a malformed direct config.
+
+    bundle = run_config_with_artifacts(config, tmp_path / "logo-classification.yaml")
+
+    assert bundle.result.status == "completed"
+    assert bundle.result.metrics["_validation"]["fold_count"] == 6
+    assert len(bundle.result.metrics["logistic_regression"]["best_fold_scores"]) == 6
+    assert set(bundle.artifacts["logistic_regression"].classification.labels) == {"case", "control"}
+    schema = json.loads(Path(bundle.result.metrics["_final_model_artifact"]["schema_path"]).read_text(encoding="utf-8"))
+    assert "patient_id" not in {item["name"] for item in schema["features"]}
+
+
+def test_leave_one_group_out_regression_runs_every_group(tmp_path: Path) -> None:
+    path = tmp_path / "logo-regression.csv"
+    groups = np.repeat([f"subject_{index}" for index in range(5)], 4)
+    values = np.arange(len(groups), dtype=float)
+    pd.DataFrame({"x1": values, "x2": values % 4, "subject_id": groups, "target": values * 1.2}).to_csv(path, index=False)
+    config = _regression_config(path, ["ridge"])
+    config.data.group = "subject_id"
+    config.validation.strategy = "leave_one_group_out"
+    config.validation.group_column = "subject_id"
+
+    result = run_config_with_artifacts(config, tmp_path / "logo-regression.yaml").result
+
+    assert result.status == "completed"
+    assert result.metrics["_validation"]["fold_count"] == 5
+    assert len(result.metrics["ridge"]["best_fold_scores"]) == 5
+
+    plan = make_plan()
+    plan.task.task_type = "regression"
+    plan.metric.primary = "rmse"
+    plan.models.included = [plan.models.included[0].model_copy(update={"id": "ridge", "display_name": "Ridge"})]
+    plan.validation.strategy = "leave_one_group_out"
+    plan.validation.group_column = "subject_id"
+    plan.group_column = "subject_id"
+    compiled = compile_plan(plan, ValidationResult(status="pass", summary=ValidationSummary(can_compile=True, error_count=0, warning_count=0)))
+    assert compiled.config.validation.strategy == "leave_one_group_out"
+    assert compiled.config.validation.group_column == "subject_id"
+    assert compiled.feedback.validation_adjustments == []
+
+
+def test_leave_one_group_out_blocks_classification_fold_with_one_training_class(tmp_path: Path) -> None:
+    path = tmp_path / "invalid-logo.csv"
+    pd.DataFrame({
+        "x1": [1, 2, 3, 4], "x2": [0, 0, 1, 1],
+        "patient_id": ["only_cases", "only_cases", "only_controls", "only_controls"],
+        "target": ["case", "case", "control", "control"],
+    }).to_csv(path, index=False)
+    config = _classification_config(path, ["logistic_regression"])
+    config.data.group = "patient_id"
+    config.validation.strategy = "leave_one_group_out"
+    config.validation.group_column = "patient_id"
+
+    with pytest.raises(ValueError, match="训练折类别不足"):
+        run_config_with_artifacts(config, tmp_path / "invalid-logo.yaml")

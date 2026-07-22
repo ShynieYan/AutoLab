@@ -2,7 +2,7 @@ import { AlertTriangle, CheckCircle2, FileText, RefreshCcw, Trophy } from "lucid
 import { useEffect, useMemo, useState } from "react";
 
 import type { PageKey } from "../app/App";
-import { getAgentSession, getOptimizationInsights, getRunResult, getRunSummary } from "../api/client";
+import { createDeploymentValidation, createModelExport, generateExperimentIntelligence, getAgentSession, getOptimizationInsights, getRunResult, getRunSummary } from "../api/client";
 import { StepPills } from "../components/StepPills";
 import { FeedbackState } from "../components/feedback/FeedbackState";
 import { metricLabel, modelLabel, searchBudgetLabel, taskTypeLabel, validationLabel } from "../components/presentation/displayLabels";
@@ -16,7 +16,7 @@ import { parameterRows } from "../components/results/parameterPresentation";
 import { availableResultTabs, initialResultTab, type ResultTab } from "../components/results/resultNavigation";
 import { useWorkflow } from "../stores/useWorkflow";
 import { workflowStore } from "../stores/workflowStore";
-import type { AgentSessionDetail, AnalysisReport, CompileFeedback, ExperimentRunResult, OptimizationInsight, ResultPresentationContext } from "../types/p0";
+import type { AgentSessionDetail, AnalysisReport, CompileFeedback, DeploymentValidationArtifact, ExperimentIntelligenceReport, ExperimentRunResult, ModelExportRecord, OptimizationInsight, ResultPresentationContext } from "../types/p0";
 
 type Props = { navigate: (page: PageKey) => void };
 
@@ -33,6 +33,10 @@ export function ExperimentResultPage({ navigate }: Props) {
   const [insights, setInsights] = useState<OptimizationInsight[]>([]);
   const [insightError, setInsightError] = useState<string | null>(null);
   const [agentContext, setAgentContext] = useState<AgentSessionDetail | null>(null);
+  const [modelExport, setModelExport] = useState<ModelExportRecord | null>(null);
+  const [deploymentValidation, setDeploymentValidation] = useState<DeploymentValidationArtifact | null>(null);
+  const [deliveryBusy, setDeliveryBusy] = useState(false);
+  const [intelligence, setIntelligence] = useState<ExperimentIntelligenceReport | null>(null);
 
   useEffect(() => {
     if (!runStatus?.run_id || runStatus.status !== "completed") return;
@@ -47,6 +51,8 @@ export function ExperimentResultPage({ navigate }: Props) {
       })
       .finally(() => setLoading(false));
   }, [runStatus?.run_id, runStatus?.status]);
+
+  useEffect(() => { if (runStatus?.run_id && runStatus.status === "completed") void generateExperimentIntelligence(runStatus.run_id).then(setIntelligence).catch(() => setIntelligence(null)); }, [runStatus?.run_id, runStatus?.status]);
 
   useEffect(() => {
     if (!runStatus?.run_id || runStatus.status !== "completed") return;
@@ -77,12 +83,12 @@ export function ExperimentResultPage({ navigate }: Props) {
 
   return <section className="studio-page">
     <StepPills current="results" navigate={navigate} />
+    <nav className="experiment-breadcrumb" aria-label="面包屑"><button type="button" onClick={() => navigate("history")}>实验中心</button><span>/</span><span>{presentation?.experiment_name ?? result?.experiment_id ?? "当前实验"}</span><span>/</span><strong>实验结果</strong></nav>
     <header className="studio-page-header">
       <span className="studio-kicker">实验结果</span>
       <h1>{presentation?.experiment_name ?? result?.experiment_id ?? "实验结果"}</h1>
       <p>结论、评估、设计依据和运行审计均来自后端保存的实验事实。</p>
     </header>
-    <div className="studio-actions"><button className="secondary-button" type="button" onClick={() => navigate("history")}>返回实验历史</button></div>
     {error ? <div className="studio-alert danger">{error}</div> : null}
     {loading && !result ? <section className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在加载实验结果…</strong></section> : null}
 
@@ -92,17 +98,17 @@ export function ExperimentResultPage({ navigate }: Props) {
       <div className="studio-tabs" role="tablist" aria-label="实验结果内容">
         {visibleTabs.map((tab) => <button key={tab} className={activeTab === tab ? "active" : ""} type="button" onClick={() => setActiveTab(tab)}>{tab}</button>)}
       </div>
-      {result && activeTab === "实验结论" ? <ConclusionTab analysis={summary?.analysis ?? null} result={result} metric={metric} modelNames={summary?.model_display_names ?? {}} insights={insights} insightError={insightError}/> : null}
-      {result && activeTab === "模型评估" ? <EvaluationTab runId={runStatus.run_id!} result={result} summary={summary} metric={metric}/> : null}
+      {result && activeTab === "实验结论" ? <ConclusionTab analysis={summary?.analysis ?? null} result={result} metric={metric} modelNames={summary?.model_display_names ?? {}} insights={insights} insightError={insightError} intelligence={intelligence}/> : null}
+      {result && activeTab === "模型评估" ? <EvaluationTab runId={runStatus.run_id!} result={result} summary={summary} metric={metric} modelExport={modelExport} deployment={deploymentValidation} busy={deliveryBusy} onExport={async () => { if (!result.best_model) return; setDeliveryBusy(true); setError(null); try { setModelExport(await createModelExport(runStatus.run_id!, result.best_model)); } catch (reason) { setError(reason instanceof Error ? reason.message : "模型交付包创建失败"); } finally { setDeliveryBusy(false); } }} onValidate={async () => { if (!modelExport) return; setDeliveryBusy(true); setError(null); try { setDeploymentValidation(await createDeploymentValidation(modelExport.export_id)); } catch (reason) { setError(reason instanceof Error ? reason.message : "部署验证失败"); } finally { setDeliveryBusy(false); } }}/>: null}
       {result && activeTab === "实验设计" ? <DesignTab source={experimentSource} presentation={presentation}/> : null}
       {activeTab === "运行审计" ? <AuditTab result={result} compileFeedback={runStatus.compile_feedback ?? null} agentContext={agentContext} runId={runStatus.run_id ?? "未生成"} fallbackLogs={runStatus.log_lines} failedModelIds={runStatus.failed_models} modelNames={summary?.model_display_names ?? {}} navigate={navigate}/> : null}
     </> : !loading ? <EmptyState navigate={navigate}/> : null}
   </section>;
 }
 
-function ConclusionTab({ analysis, result, metric, modelNames, insights, insightError }: {
+function ConclusionTab({ analysis, result, metric, modelNames, insights, insightError, intelligence }: {
   analysis: AnalysisReport | null; result: ExperimentRunResult; metric: string;
-  modelNames: Record<string, string>; insights: OptimizationInsight[]; insightError: string | null;
+  modelNames: Record<string, string>; insights: OptimizationInsight[]; insightError: string | null; intelligence: ExperimentIntelligenceReport | null;
 }) {
   const best = result.ranking.find((row) => row.model_id === result.best_model) ?? result.ranking[0] ?? null;
   const warnings = analysis?.warnings ?? [];
@@ -119,24 +125,32 @@ function ConclusionTab({ analysis, result, metric, modelNames, insights, insight
       {analysis?.reasons.length ? <section className="insight-section"><h3>主要依据</h3><ul className="insight-list">{analysis.reasons.slice(0, 3).map((item) => <li key={item.code}><CheckCircle2 size={16}/><span>{item.message}</span></li>)}</ul></section> : null}
       <section className="insight-section"><h3>主要风险</h3>{warnings.length ? <ul className="insight-list warning-list">{warnings.slice(0, 3).map((item) => <li key={item.code}><AlertTriangle size={16}/><span>{item.message}</span></li>)}</ul> : <p className="insight-empty">当前分析未识别到需要优先处理的风险。</p>}</section>
     </section>
+    {intelligence ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">Experiment Intelligence · {intelligence.rule_set_version}</span><h2>证据化实验结论</h2></div></div>{(["observation", "inference", "recommendation"] as const).map((kind) => <div className="insight-section" key={kind}><h3>{kind === "observation" ? "观察" : kind === "inference" ? "规则推断" : "建议（不会自动执行）"}</h3><ul className="insight-list">{intelligence.statements.filter((item) => item.kind === kind).map((item) => <li key={item.statement_id}><CheckCircle2 size={16}/><span>{item.message}<small>证据：{item.evidence.map((e) => `${e.source.entity_type}:${e.source.entity_id}${e.field ? ` · ${e.field}` : ""}`).join("；")}</small></span></li>)}</ul></div>)}{intelligence.limitations.map((item) => <p className="studio-note" key={item}>{item}</p>)}</section> : null}
     <OptimizationAdvisorCard insights={insights} loading={false} error={insightError}/>
   </div>;
 }
 
-function EvaluationTab({ runId, result, summary, metric }: { runId: string; result: ExperimentRunResult; summary: ReturnType<typeof useWorkflow>["summary"]; metric: string }) {
+function EvaluationTab({ runId, result, summary, metric, modelExport, deployment, busy, onExport, onValidate }: { runId: string; result: ExperimentRunResult; summary: ReturnType<typeof useWorkflow>["summary"]; metric: string; modelExport: ModelExportRecord | null; deployment: DeploymentValidationArtifact | null; busy: boolean; onExport: () => Promise<void>; onValidate: () => Promise<void> }) {
   const { evaluationArtifactsByModel, evaluationArtifactLoadingByModel, evaluationArtifactErrorByModel } = useWorkflow();
   const bestModel = result.best_model;
   useEffect(() => {
     if (bestModel && !evaluationArtifactsByModel[bestModel] && !evaluationArtifactLoadingByModel[bestModel] && !evaluationArtifactErrorByModel[bestModel]) void workflowStore.loadEvaluationArtifact(runId, bestModel);
   }, [bestModel, evaluationArtifactsByModel, evaluationArtifactErrorByModel, evaluationArtifactLoadingByModel, runId]);
+  const taskType = summary?.run.presentation?.task_type ?? summary?.evaluation_summary?.models[0]?.task_type ?? "classification";
+  const regression = String(taskType).includes("regression");
+  const firstMetricLabel = regression ? "RMSE" : "Macro F1";
+  const secondMetricLabel = regression ? "MAE" : "Accuracy";
+  const validationReport = result.metrics._validation as { strategy?: string; display_name?: string; group_column?: string; fold_count?: number; warnings?: string[] } | undefined;
   return <div className="result-tab-stack">
+    {validationReport?.strategy === "leave_one_group_out" ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">验证设计</span><h2>{validationReport.display_name ?? "留一组交叉验证 / Leave-One-Group-Out"}</h2></div></div><div className="studio-metric-strip"><Metric label="Group 字段" value={validationReport.group_column ?? "未记录"}/><Metric label="实际 Fold 数" value={validationReport.fold_count ?? "未记录"}/></div><p className="studio-note">每个 Group 依次作为验证集，其余 Group 用于训练；该策略未被降级。</p>{validationReport.warnings?.map((warning) => <div className="studio-alert warning" key={warning}>{warning}</div>)}</section> : null}
     <section className="studio-panel">
       <div className="studio-section-heading"><div><span className="studio-kicker">真实训练结果</span><h2>模型排行榜</h2></div></div>
-      {result.ranking.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>排名</th><th>模型</th><th>Macro F1</th><th>Accuracy</th><th>CV均值</th><th>CV标准差</th><th>训练耗时</th><th>状态</th></tr></thead><tbody>
-        {result.ranking.map((row) => { const scalar = summary?.evaluation_summary?.models.find((item) => item.model_id === row.model_id)?.scalar_metrics ?? {}; const stats = foldStats(result.metrics[row.model_id]?.best_fold_scores); return <tr key={row.model_id}><td>{row.rank}</td><td>{modelLabel(row.model_id, summary?.model_display_names)}</td><td>{formatScore(scalar.macro_f1 ?? (row.metric === "macro_f1" ? row.score : null))}</td><td>{formatScore(scalar.accuracy)}</td><td>{formatScore(stats.mean ?? row.score)}</td><td>{formatScore(stats.std)}</td><td>{row.fit_time_sec.toFixed(2)} 秒</td><td>{row.model_id === result.best_model ? "最佳模型" : "完成"}</td></tr>; })}
+      {result.ranking.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>排名</th><th>模型</th><th>{firstMetricLabel}</th><th>{secondMetricLabel}</th><th>CV均值</th><th>CV标准差</th><th>训练耗时</th><th>状态</th></tr></thead><tbody>
+        {result.ranking.map((row) => { const scalar = summary?.evaluation_summary?.models.find((item) => item.model_id === row.model_id)?.scalar_metrics ?? {}; const stats = foldStats(result.metrics[row.model_id]?.best_fold_scores); const first = regression ? scalar.rmse : scalar.macro_f1 ?? (row.metric === "macro_f1" ? row.score : null); const second = regression ? scalar.mae : scalar.accuracy; return <tr key={row.model_id}><td>{row.rank}</td><td>{modelLabel(row.model_id, summary?.model_display_names)}</td><td>{formatScore(first)}</td><td>{formatScore(second)}</td><td>{formatScore(stats.mean ?? row.score)}</td><td>{formatScore(stats.std)}</td><td>{row.fit_time_sec.toFixed(2)} 秒</td><td>{row.model_id === result.best_model ? "最佳模型" : "完成"}</td></tr>; })}
       </tbody></table></div> : <p className="insight-empty">没有成功完成训练的模型。</p>}
     </section>
     <FlashConstraintResult result={result} modelNames={summary?.model_display_names ?? {}}/>
+    <ModelDeliveryPanel result={result} value={modelExport} deployment={deployment} busy={busy} onExport={onExport} onValidate={onValidate}/>
     <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">交叉验证</span><h2>验证稳定性</h2></div></div><div className="validation-stability-list">{result.ranking.map((row) => { const scores = numericScores(result.metrics[row.model_id]?.best_fold_scores); const stats = foldStats(scores); return <article key={row.model_id}><strong>{modelLabel(row.model_id, summary?.model_display_names)}</strong><span>Mean {formatScore(stats.mean)}</span><span>Std {formatScore(stats.std)}</span><div>{scores.map((score, index) => <small key={index}>Fold {index + 1}：{formatScore(score)}</small>)}</div></article>; })}</div></section>
     <EvaluationOverview summary={summary?.evaluation_summary ?? null}/>
     {result.ranking.map((row) => {
@@ -146,6 +160,8 @@ function EvaluationTab({ runId, result, summary, metric }: { runId: string; resu
     })}
   </div>;
 }
+
+function ModelDeliveryPanel({ result, value, deployment, busy, onExport, onValidate }: { result: ExperimentRunResult; value: ModelExportRecord | null; deployment: DeploymentValidationArtifact | null; busy: boolean; onExport: () => Promise<void>; onValidate: () => Promise<void> }) { const artifact = result.metrics._final_model_artifact as { status?: string; error?: string } | undefined; return <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">模型交付与部署就绪</span><h2>Python 模型交付包</h2><p>交付包包含最终全量拟合 Pipeline、特征契约、标签映射、校验和与本地加载验证；不包含设备代码。</p></div></div>{artifact?.status !== "available" ? <div className="studio-alert warning">该实验没有可导出的最终模型 Artifact。{artifact?.error ? ` 原因：${artifact.error}` : "P1.6 历史实验需要重新运行后才能导出。"}</div> : null}<div className="studio-actions"><button className="primary-button" type="button" disabled={busy || artifact?.status !== "available"} onClick={() => void onExport()}>{busy ? "处理中…" : "创建模型交付包"}</button>{value ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void onValidate()}>运行部署就绪检查</button> : null}</div>{value ? <><div className="studio-metric-strip"><Metric label="导出编号" value={value.export_id}/><Metric label="状态" value={value.status === "completed" ? "已完成" : value.status}/></div><p className="studio-note">本地目录：{value.package_path}</p></> : null}{deployment ? <><div className="studio-metric-strip"><Metric label="Flash" value={`${deployment.flash.value ?? "-"} ${deployment.flash.unit ?? ""} · 已测量`}/><Metric label="主机延迟 P50" value={deployment.host_inference.latency_ms_p50 === null ? "未支持" : `${deployment.host_inference.latency_ms_p50.toFixed(3)} ms`}/><Metric label="RAM" value="未支持"/><Metric label="目标设备" value="待设备验证"/></div>{deployment.limitations.map((item) => <p className="studio-note" key={item}>{item}</p>)}</> : null}</section>; }
 
 function FlashConstraintResult({ result, modelNames }: { result: ExperimentRunResult; modelNames: Record<string, string> }) {
   const raw = result.metrics._deployment_constraints;

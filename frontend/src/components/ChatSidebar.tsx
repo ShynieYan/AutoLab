@@ -1,155 +1,58 @@
-import { Activity, CheckCircle2, ChevronDown, Database, FolderOpen, History, Plus, Search, Settings, Table2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Archive, Boxes, CheckCircle2, ChevronDown, CircleX, FlaskConical, Gauge, History, PackageCheck, PlayCircle, Plus, RefreshCw, Settings } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 
 import type { PageKey } from "../app/App";
-import { useWorkflow } from "../stores/useWorkflow";
+import { getExperimentHistory, getExperimentNavigationSummary } from "../api/client";
+import type { ExperimentDetailTab } from "../pages/ExperimentDetailPage";
 import { workflowStore } from "../stores/workflowStore";
+import type { ExperimentHistoryItem, ExperimentNavigationSummary } from "../types/p0";
 
-type ChatSidebarProps = {
-  currentPage: PageKey;
-  navigate: (page: PageKey) => void;
-};
+type Props = { currentPage: PageKey; navigate: (page: PageKey) => void; openExperiment: (runId: string, tab?: ExperimentDetailTab) => void };
 
-type ExperimentItem = {
-  name: string;
-  kind: "table" | "series";
-  page: PageKey;
-  status: "Draft" | "Running" | "Finished";
-};
+export function ChatSidebar({ currentPage, navigate, openExperiment }: Props) {
+  const [items, setItems] = useState<ExperimentHistoryItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [summary, setSummary] = useState<ExperimentNavigationSummary | null>(null);
+  const [error, setError] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(true);
 
-const statusLabel: Record<ExperimentItem["status"], string> = {
-  Draft: "草稿",
-  Running: "运行中",
-  Finished: "已完成"
-};
-
-export function ChatSidebar({ currentPage, navigate }: ChatSidebarProps) {
-  const { confirmedPlan, dataset, draft, lifecycle, result, runStatus } = useWorkflow();
-  const [query, setQuery] = useState("");
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    running: false,
-    completed: false,
-    recent: true
-  });
-
-  function startNewExperiment() {
-    workflowStore.reset();
-    navigate("home");
+  async function refresh() {
+    try { const [value, navigation] = await Promise.all([getExperimentHistory({ page: 1, page_size: 5, sort: "created_desc" }), getExperimentNavigationSummary()]); setItems(value.items); setTotal(navigation.total); setSummary(navigation); setError(false); }
+    catch { setError(true); }
   }
+  useEffect(() => { void refresh(); const timer = globalThis.setInterval(() => void refresh(), 30_000); return () => globalThis.clearInterval(timer); }, []);
+  const counts = useMemo(() => ({ running: summary?.running ?? 0, completed: summary?.completed ?? 0, failed: summary?.failed ?? 0, agent: summary?.agent ?? 0, packages: summary?.model_packages ?? 0, reproducible: summary?.reproductions ?? 0, deployment: summary?.deployment_validations ?? 0 }), [summary]);
+  function startNew() { workflowStore.reset(); navigate("home"); }
+  function openCenter(params = "") { history.replaceState(null, "", `${location.pathname}${params}`); navigate("history"); }
 
-  const currentExperiment = useMemo<ExperimentItem | null>(() => {
-    const name = confirmedPlan?.experiment_name || draft?.experiment_name || dataset?.filename;
-    if (!name) return null;
-    return {
-      name,
-      kind: "table",
-      page: lifecycle === "Finished" ? "results" : lifecycle === "Running" ? "run" : "feature",
-      status: lifecycle
-    };
-  }, [confirmedPlan?.experiment_name, dataset?.filename, draft?.experiment_name, lifecycle]);
-
-  const runningExperiments = currentExperiment && runStatus && runStatus.status !== "completed" && runStatus.status !== "failed" ? [currentExperiment] : [];
-  const completedExperiments = currentExperiment && (result || runStatus?.status === "completed" || runStatus?.status === "failed") ? [currentExperiment] : [];
-  const recentExperiments = currentExperiment ? [currentExperiment] : [];
-
-  function filterItems(items: ExperimentItem[]) {
-    const normalizedQuery = query.trim().toLowerCase();
-    if (!normalizedQuery) return items;
-    return items.filter((item) => item.name.toLowerCase().includes(normalizedQuery) || statusLabel[item.status].includes(query.trim()));
-  }
-
-  function toggleGroup(group: string) {
-    setOpenGroups((current) => ({ ...current, [group]: !current[group] }));
-  }
-
-  return (
-    <aside className="chat-sidebar">
-      <div className="sidebar-fixed-top">
-        <button className="sidebar-brand brand-button" type="button" onClick={startNewExperiment}>
-          <span className="sidebar-logo-mark">A</span>
-          <strong>AutoML Lab</strong>
-        </button>
-
-        <button className="new-experiment-button" type="button" onClick={startNewExperiment}>
-          <Plus size={17} />
-          开启新实验
-        </button>
-
-        <label className="sidebar-search" aria-label="搜索实验">
-          <Search size={16} />
-          <input value={query} placeholder="搜索当前实验" onChange={(event) => setQuery(event.target.value)} />
-        </label>
-
-      </div>
-
-      <div className="sidebar-scroll">
-        <SidebarGroup title="运行中实验" groupKey="running" isOpen={openGroups.running} items={filterItems(runningExperiments)} currentPage={currentPage} navigate={navigate} onToggle={toggleGroup} />
-        <SidebarGroup title="已完成实验" groupKey="completed" isOpen={openGroups.completed} items={filterItems(completedExperiments)} currentPage={currentPage} navigate={navigate} onToggle={toggleGroup} />
-        <SidebarGroup title="最近实验" groupKey="recent" isOpen={openGroups.recent} items={filterItems(recentExperiments)} currentPage={currentPage} navigate={navigate} onToggle={toggleGroup} />
-      </div>
-
-      <div className="sidebar-footer">
-        <button className={`sidebar-nav-item ${currentPage === "history" ? "active" : ""}`} type="button" onClick={() => navigate("history")}>
-          <History size={17} />
-          实验历史
-        </button>
-        <button className={`sidebar-nav-item ${currentPage === "settings" ? "active" : ""}`} type="button" onClick={() => navigate("settings")}>
-          <Settings size={17} />
-          设置
-        </button>
-        <div className="mock-mode-pill">结构化表格 AutoML</div>
-      </div>
-    </aside>
-  );
+  return <aside className="chat-sidebar">
+    <div className="sidebar-fixed-top"><button className="sidebar-brand brand-button" onClick={startNew}><span className="sidebar-logo-mark">A</span><strong>AutoML Lab</strong></button><button className="new-experiment-button" onClick={startNew}><Plus size={17} />新建自动优化任务</button></div>
+    <div className="sidebar-scroll">
+      <SidebarSection title="实验中心" icon={<FlaskConical size={15} />}>
+        <NavItem label="进行中" count={counts.running} icon={<PlayCircle size={15} />} onClick={() => openCenter("?status=running")} />
+        <NavItem label="已完成" count={counts.completed} icon={<CheckCircle2 size={15} />} onClick={() => openCenter("?status=completed")} />
+        <NavItem label="失败" count={counts.failed} icon={<CircleX size={15} />} onClick={() => openCenter("?status=failed")} />
+        <NavItem label="自主优化" count={counts.agent} icon={<RefreshCw size={15} />} onClick={() => openCenter("?control_mode=agent")} />
+      </SidebarSection>
+      <SidebarSection title="实验资产" icon={<Boxes size={15} />}>
+        <NavItem label="模型交付包" count={counts.packages} icon={<PackageCheck size={15} />} onClick={() => openCenter("?asset=model-package")} />
+        <NavItem label="复现记录" count={counts.reproducible} icon={<Archive size={15} />} onClick={() => openCenter("?asset=reproducibility")} />
+        <NavItem label="部署验证" count={counts.deployment} icon={<Gauge size={15} />} onClick={() => openCenter("?asset=deployment")} />
+      </SidebarSection>
+      <SidebarSection title="智能能力" icon={<Settings size={15} />}>
+        <NavItem label="LLM 设置 · Alpha" icon={<Settings size={15} />} onClick={() => navigate("settings")} />
+      </SidebarSection>
+      <SidebarSection title="预览能力" icon={<PackageCheck size={15} />}>
+        <NavItem label="部署代码生成 Preview" icon={<PackageCheck size={15} />} onClick={() => openCenter("?asset=model-package")} />
+      </SidebarSection>
+      <section className="sidebar-section"><button className="sidebar-section-toggle" onClick={() => setRecentOpen((value) => !value)}><span>最近实验</span><ChevronDown className={recentOpen ? "rotated" : ""} size={14} /></button>{recentOpen ? <div className="recent-list">{items.slice(0, 5).map((item) => { const status = safeStatus(item.status); return <button className="recent-item compact" key={item.run_id} onClick={() => openExperiment(item.run_id, item.artifact_available ? "results" : "overview")}><span className="recent-icon table"><FlaskConical size={14} /></span><span className="experiment-name">{item.experiment_name || "未命名实验"}</span><span className={`sidebar-status-pill ${status}`}>{shortStatus(status)}</span></button>; })}{!items.length ? <div className="sidebar-empty">{error ? "实验索引暂不可用" : "暂无实验"}</div> : null}</div> : null}</section>
+    </div>
+    <div className="sidebar-footer"><button className={`sidebar-nav-item ${currentPage === "history" ? "active" : ""}`} onClick={() => openCenter()}><History size={17} />实验中心 <span className="sidebar-count">{total}</span></button><button className={`sidebar-nav-item ${currentPage === "settings" ? "active" : ""}`} onClick={() => navigate("settings")}><Settings size={17} />工作区管理</button><div className="mock-mode-pill">P2 Alpha-1 · Preview 需人工确认</div></div>
+  </aside>;
 }
 
-function SidebarGroup({
-  title,
-  groupKey,
-  isOpen,
-  items,
-  currentPage,
-  navigate,
-  onToggle
-}: {
-  title: string;
-  groupKey: string;
-  isOpen: boolean;
-  items: ExperimentItem[];
-  currentPage: PageKey;
-  navigate: (page: PageKey) => void;
-  onToggle: (group: string) => void;
-}) {
-  return (
-    <section className="sidebar-section">
-      <button className="sidebar-section-toggle" type="button" onClick={() => onToggle(groupKey)}>
-        <span>{title}</span>
-        <ChevronDown className={isOpen ? "rotated" : ""} size={14} />
-      </button>
-      {isOpen ? (
-        <div className="recent-list">
-          {items.length ? (
-            items.map((item, index) => (
-              <button
-                key={`${title}-${item.name}-${index}`}
-                className={`recent-item compact ${currentPage === item.page ? "active-soft" : ""}`}
-                type="button"
-                onClick={() => navigate(item.page)}
-              >
-                <span className={`recent-icon ${item.kind}`}>{item.kind === "table" ? <Table2 size={14} /> : <Activity size={14} />}</span>
-                <span className="experiment-name">{item.name}</span>
-                <span className={`sidebar-status-pill ${item.status.toLowerCase()}`}>
-                  {item.status === "Running" ? <Database size={12} /> : null}
-                  {item.status === "Finished" ? <CheckCircle2 size={12} /> : null}
-                  {statusLabel[item.status]}
-                </span>
-              </button>
-            ))
-          ) : (
-            <div className="sidebar-empty">暂无</div>
-          )}
-        </div>
-      ) : null}
-    </section>
-  );
-}
+function SidebarSection({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) { return <section className="sidebar-section sidebar-nav-group"><div className="sidebar-group-label">{icon}<span>{title}</span></div><div className="sidebar-group-items">{children}</div></section>; }
+function NavItem({ label, count, icon, onClick }: { label: string; count?: number; icon: ReactNode; onClick: () => void }) { return <button className="sidebar-nav-item compact" onClick={onClick}>{icon}<span>{label}</span>{typeof count === "number" ? <span className="sidebar-count">{count}</span> : null}</button>; }
+function safeStatus(value: unknown) { return typeof value === "string" && value.trim() ? value.toLowerCase() : "unknown"; }
+function shortStatus(value: unknown) { const status = safeStatus(value); return ({ completed: "完成", running: "运行中", queued: "等待", failed: "失败", unknown: "未知" } as Record<string, string>)[status] ?? status; }

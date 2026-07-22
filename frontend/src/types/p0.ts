@@ -139,7 +139,8 @@ export type ExperimentLifecycle = "Draft" | "Running" | "Finished";
 export type ConfirmedPlan = {
   plan_id: string;
   experiment_name: string;
-  planner_source: PlannerPreview["planner_source"] | ExperimentPlan["planner_source"];
+  planner_source:
+    PlannerPreview["planner_source"] | ExperimentPlan["planner_source"];
   task_type: string;
   metric: string;
   validation_strategy: string;
@@ -160,7 +161,12 @@ export type CompileModelRef = {
 export type FilteredModel = {
   id: string;
   display_name: string;
-  reason_code: "unsupported_by_engine" | "unsupported_for_task" | "dependency_missing" | "resource_guard" | "compiler_policy";
+  reason_code:
+    | "unsupported_by_engine"
+    | "unsupported_for_task"
+    | "dependency_missing"
+    | "resource_guard"
+    | "compiler_policy";
   reason: string;
   severity: "info" | "warning" | "error";
   planner_recommended: boolean;
@@ -241,9 +247,18 @@ export type AnalysisReport = {
   primary_metric: string;
   metric_direction: "maximize" | "minimize";
   score: number | null;
-  recommendation: "save_model" | "accept_with_warning" | "optimize" | "review_risk" | "no_valid_model";
+  recommendation:
+    | "save_model"
+    | "accept_with_warning"
+    | "optimize"
+    | "review_risk"
+    | "no_valid_model";
   reasons: Array<{ code: string; message: string }>;
-  warnings: Array<{ code: string; severity: "info" | "warning" | "critical"; message: string }>;
+  warnings: Array<{
+    code: string;
+    severity: "info" | "warning" | "critical";
+    message: string;
+  }>;
   summary: string;
 };
 
@@ -290,7 +305,11 @@ export type CurveArtifact = {
 export type ClassificationEvaluation = {
   labels: string[];
   positive_label: string | null;
-  positive_label_source: "user" | "conventional_boolean" | "conventional_numeric_one" | "unavailable";
+  positive_label_source:
+    | "user"
+    | "conventional_boolean"
+    | "conventional_numeric_one"
+    | "unavailable";
   confusion_matrix: ConfusionMatrixArtifact;
   class_metrics: ClassMetricItem[];
   accuracy: number | null;
@@ -338,7 +357,8 @@ export type EvaluationArtifact = {
   detail_level: "light" | "full";
   model_id: string;
   trial_id: number | string | null;
-  task_type: "binary_classification" | "multiclass_classification" | "regression";
+  task_type:
+    "binary_classification" | "multiclass_classification" | "regression";
   validation_strategy: string;
   primary_metric: string;
   prediction_coverage: PredictionCoverage;
@@ -378,7 +398,13 @@ export type EvaluationArtifactResponse = {
 };
 
 export type ExperimentSummaryResponse = {
-  run: { run_id: string; experiment_id: string; status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED"; error?: string | null; presentation?: ResultPresentationContext | null };
+  run: {
+    run_id: string;
+    experiment_id: string;
+    status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+    error?: string | null;
+    presentation?: ResultPresentationContext | null;
+  };
   result: ExperimentRunResult;
   analysis: AnalysisReport;
   evaluation_summary?: EvaluationSummary | null;
@@ -399,7 +425,8 @@ export type ResultPresentationContext = {
   search_budget: string | null;
   resource_constraints: Record<string, unknown>;
   plan_available: boolean;
-  source: "confirmed_plan" | "experiment_plan" | "run_metadata" | "legacy_result";
+  source:
+    "confirmed_plan" | "experiment_plan" | "run_metadata" | "legacy_result";
   missing_fields: string[];
 };
 
@@ -430,42 +457,166 @@ export type ExperimentSourceSummary = {
 };
 
 export type ExperimentHistoryItem = {
-  run_id: string; experiment_name: string; dataset_id: string | null; dataset_name: string | null;
-  created_time: string; status: string; task_type: string | null; best_model: string | null;
+  run_id: string;
+  experiment_name: string;
+  dataset_id: string | null;
+  dataset_name: string | null;
+  created_time: string;
+  status: string;
+  task_type: string | null;
+  best_model: string | null;
   best_model_display_name?: string | null;
-  best_score: number | null; metric: string | null; control_mode: "ai_auto" | "hybrid" | "expert" | null;
-  plan_id: string | null; plan_revision: number | null; artifact_available: boolean; optimization_insight_count: number;
+  best_score: number | null;
+  metric: string | null;
+  control_mode: "ai_auto" | "hybrid" | "expert" | null;
+  plan_id: string | null;
+  plan_revision: number | null;
+  artifact_available: boolean;
+  optimization_insight_count: number;
 };
-export type ExperimentHistoryResponse = { items: ExperimentHistoryItem[]; total: number; page: number; page_size: number };
-export type ExperimentTimelineItem = { code: string; label: string; status: "recorded" | "unavailable"; occurred_at: string | null; source: string | null };
-export type ExperimentHistoryDetail = { experiment: ExperimentHistoryItem; timeline: ExperimentTimelineItem[] };
-export type ExperimentComparisonValue = { field: string; label: string; experiment_a: unknown; experiment_b: unknown; changed: boolean; source: string };
+export type ExperimentHistoryResponse = {
+  items: ExperimentHistoryItem[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+export type ExperimentNavigationSummary = {
+  total: number;
+  running: number;
+  completed: number;
+  failed: number;
+  agent: number;
+  model_packages: number;
+  reproductions: number;
+  deployment_validations: number;
+};
+export type ExperimentTimelineItem = {
+  code: string;
+  label: string;
+  status: "recorded" | "unavailable";
+  occurred_at: string | null;
+  source: string | null;
+};
+export type ExperimentHistoryDetail = {
+  experiment: ExperimentHistoryItem;
+  timeline: ExperimentTimelineItem[];
+};
+export type ExperimentComparisonValue = {
+  field: string;
+  label: string;
+  experiment_a: unknown;
+  experiment_b: unknown;
+  changed: boolean;
+  source: string;
+};
 export type ExperimentComparisonResponse = {
-  experiment_a: ExperimentHistoryItem; experiment_b: ExperimentHistoryItem;
+  experiment_a: ExperimentHistoryItem;
+  experiment_b: ExperimentHistoryItem;
   design_comparison: ExperimentComparisonValue[];
   result_comparison: {
-    best_model_a: string | null; best_model_b: string | null; best_score_a: number | null; best_score_b: number | null;
-    metric_a: string | null; metric_b: string | null; score_delta: number | null; directly_comparable: boolean;
-    cv_std_a: number | null; cv_std_b: number | null;
-    evaluation_metrics_a: Record<string, number | null>; evaluation_metrics_b: Record<string, number | null>;
-    ranking_a: Array<Record<string, unknown>>; ranking_b: Array<Record<string, unknown>>;
-    warning_codes_a: string[]; warning_codes_b: string[];
+    best_model_a: string | null;
+    best_model_b: string | null;
+    best_score_a: number | null;
+    best_score_b: number | null;
+    metric_a: string | null;
+    metric_b: string | null;
+    score_delta: number | null;
+    directly_comparable: boolean;
+    cv_std_a: number | null;
+    cv_std_b: number | null;
+    evaluation_metrics_a: Record<string, number | null>;
+    evaluation_metrics_b: Record<string, number | null>;
+    ranking_a: Array<Record<string, unknown>>;
+    ranking_b: Array<Record<string, unknown>>;
+    warning_codes_a: string[];
+    warning_codes_b: string[];
   };
-  insights: Array<{ code: string; message: string; source: "Experiment History" }>;
+  insights: Array<{
+    code: string;
+    message: string;
+    source: "Experiment History";
+  }>;
+  comparability?: {
+    schema_version: "1.0";
+    run_a: string;
+    run_b: string;
+    status: "comparable" | "not_comparable" | "evidence_insufficient";
+    checks: Record<string, boolean>;
+    reasons: string[];
+  } | null;
 };
 
 export type ReproducibilityManifest = {
-  schema_version: "1.0"; generated_at: string; run_id: string; experiment_id: string; status: string;
-  dataset_id: string | null; dataset_name: string | null; dataset_sha256: string | null;
-  plan_id: string | null; plan_revision: number | null; control_mode: string | null; confirmed_at: string | null;
-  experiment_plan: Record<string, unknown> | null; field_decisions: Record<string, unknown>;
-  compile_feedback: Record<string, unknown> | null; result_summary: Record<string, unknown>;
-  evaluation_artifact_models: string[]; runtime_environment: Record<string, string>; limitations: string[];
+  schema_version: "1.0";
+  generated_at: string;
+  run_id: string;
+  experiment_id: string;
+  status: string;
+  dataset_id: string | null;
+  dataset_name: string | null;
+  dataset_sha256: string | null;
+  plan_id: string | null;
+  plan_revision: number | null;
+  control_mode: string | null;
+  confirmed_at: string | null;
+  experiment_plan: Record<string, unknown> | null;
+  field_decisions: Record<string, unknown>;
+  compile_feedback: Record<string, unknown> | null;
+  result_summary: Record<string, unknown>;
+  evaluation_artifact_models: string[];
+  runtime_environment: Record<string, string>;
+  limitations: string[];
+  evidence_status: "complete" | "evidence_insufficient";
+  confirmed_plan_sha256: string | null;
+  compiled_yaml_sha256: string | null;
+  random_seed: number | null;
+  split_fingerprint: string | null;
+  split_fingerprint_kind: "definition" | "indices" | null;
+  model_capability_snapshot: Record<string, unknown>;
+  reproduction_of_run_id: string | null;
+};
+export type ReproductionPreflight = {
+  schema_version: "1.0";
+  source_run_id: string;
+  overall_status:
+    "ready" | "confirmation_required" | "blocked" | "evidence_insufficient";
+  checks: Array<{
+    field: string;
+    status: "match" | "changed" | "evidence_insufficient";
+    expected: unknown;
+    actual: unknown;
+    message: string;
+  }>;
+  limitations: string[];
+};
+export type LineageGraph = {
+  schema_version: "1.0";
+  root: { entity_type: string; entity_id: string };
+  entities: Array<{
+    entity_type: string;
+    entity_id: string;
+    revision?: string | null;
+    content_sha256?: string | null;
+  }>;
+  edges: Array<{
+    edge_id: string;
+    source: { entity_type: string; entity_id: string };
+    target: { entity_type: string; entity_id: string };
+    relation_type: string;
+    created_at: string;
+    evidence_source?: string | null;
+  }>;
+  unresolved: Array<Record<string, unknown>>;
 };
 
 export type OptimizationInsight = {
   id: string;
-  type: "metric_issue" | "validation_issue" | "model_issue" | "stability_issue" | "resource_issue";
+  type:
+    | "metric_issue"
+    | "validation_issue"
+    | "model_issue"
+    | "stability_issue"
+    | "resource_issue";
   severity: "info" | "warning" | "important";
   title: string;
   description: string;
@@ -474,24 +625,217 @@ export type OptimizationInsight = {
   source: "Experiment History Rule" | "Evaluation Rule";
 };
 
-export type AgentGoalObjective = { objective_id: string; metric: string; operator: ">=" | "<=" | "maximize" | "minimize"; target_value: number | null; priority: "required" | "primary" | "secondary"; tolerance: number; aggregation: string; reason: string };
-export type AgentSession = {
-  session_id: string; session_version: number; status: string; confirmed_plan_id: string;
-  goal: { goal_id: string; revision: number; research_purpose: string; dataset_ref: { dataset_id: string; dataset_version: string; target: string; group: string | null }; objectives: AgentGoalObjective[]; minimum_primary_delta: number };
-  authorization: { authorization_id: string; approval_policy: string; control_mode: string; permission_envelope: { mutable_fields: string[]; locked_fields: string[]; allowed_actions: string[]; prohibited_actions: string[] }; budget_grant: { max_rounds: number; max_total_trials: number; max_runtime_minutes: number; max_consecutive_failures: number } };
-  baseline_ref: AgentReference | null; current_best_ref: AgentReference | null; current_round_id: string | null; round_ids: string[];
-  budget_consumption: { rounds_used: number; trials_used: number; runtime_minutes: number; peak_memory_kb: number | null; consecutive_failures: number };
-  stop_resolution: { primary_reason: string; secondary_reasons: string[]; terminal: boolean; evidence: string[] } | null;
-  started_at?: string | null; ended_at?: string | null;
+export type AgentGoalObjective = {
+  objective_id: string;
+  metric: string;
+  operator: ">=" | "<=" | "maximize" | "minimize";
+  target_value: number | null;
+  priority: "required" | "primary" | "secondary";
+  tolerance: number;
+  aggregation: string;
+  reason: string;
 };
-export type AgentReference = { reference_id: string; round_id: string; run_id: string; model_id: string; metric: string; primary_score: number; cv_std: number | null; required_objectives_satisfied: boolean };
-export type AgentRound = { round_id: string; round_number: number; status: string; round_objective: string; run_id: string | null; decision_ids: string[]; action_ids: string[]; became_current_best: boolean; end_reason: string | null; candidate_ref: AgentReference | null; comparison_result: { comparable: boolean; primary_delta: number | null; promotion_decision: string; reasons: string[] } | null };
-export type AgentDecision = { decision_id: string; round_id: string; insight_ids: string[]; decision_type: string; reason: string; source: "rule_based" };
-export type AgentAction = { action_id: string; decision_id: string; round_id: string; action_type: string; status: string; trigger: Record<string, unknown>; operations: Array<Record<string, unknown>>; estimated_cost: Record<string, unknown>; expected_effect: Record<string, unknown>; risk_level: string; permission_result: Record<string, unknown> | null };
-export type AgentCandidatePlan = { candidate_plan_id: string; round_id: string; action_ids: string[]; permission_report: Record<string, unknown>; constraint_report: Record<string, unknown>; plan: ExperimentPlan };
-export type AgentLineageEvent = { lineage_event_id: string; round_id: string | null; event_type: string; entity_type: string; entity_id: string; timestamp: string; actor_type: string; reason_code: string; reason: string; evidence_refs: string[] };
-export type AgentSessionDetail = { session: AgentSession; rounds: AgentRound[]; decisions: AgentDecision[]; actions: AgentAction[]; candidate_plans: AgentCandidatePlan[]; executable_plans: Array<Record<string, unknown>>; lineage: AgentLineageEvent[] };
-export type AgentDryRunResponse = { session: AgentSession; round: AgentRound; decision: AgentDecision; action: AgentAction; candidate_plan: AgentCandidatePlan };
+export type AgentSession = {
+  session_id: string;
+  session_version: number;
+  status: string;
+  confirmed_plan_id: string;
+  goal: {
+    goal_id: string;
+    revision: number;
+    research_purpose: string;
+    optimization_template: "performance" | "stability" | "minority" | "deployment" | "custom";
+    dataset_ref: {
+      dataset_id: string;
+      dataset_version: string;
+      target: string;
+      group: string | null;
+    };
+    objectives: AgentGoalObjective[];
+    minimum_primary_delta: number;
+  };
+  authorization: {
+    authorization_id: string;
+    approval_policy: string;
+    control_mode: string;
+    permission_envelope: {
+      mutable_fields: string[];
+      locked_fields: string[];
+      allowed_actions: string[];
+      prohibited_actions: string[];
+    };
+    budget_grant: {
+      max_rounds: number;
+      max_total_trials: number;
+      max_runtime_minutes: number;
+      max_consecutive_failures: number;
+    };
+  };
+  baseline_ref: AgentReference | null;
+  current_best_ref: AgentReference | null;
+  current_round_id: string | null;
+  round_ids: string[];
+  budget_consumption: {
+    rounds_used: number;
+    trials_used: number;
+    runtime_minutes: number;
+    peak_memory_kb: number | null;
+    consecutive_failures: number;
+  };
+  stop_resolution: {
+    primary_reason: string;
+    secondary_reasons: string[];
+    terminal: boolean;
+    evidence: string[];
+  } | null;
+  created_at: string;
+  started_at?: string | null;
+  ended_at?: string | null;
+};
+export type AgentReference = {
+  reference_id: string;
+  round_id: string;
+  run_id: string;
+  model_id: string;
+  metric: string;
+  primary_score: number;
+  cv_std: number | null;
+  resource_metrics?: Record<string, unknown>;
+  objective_metrics?: Record<string, unknown>;
+  required_objectives_satisfied: boolean;
+};
+export type AgentRound = {
+  round_id: string;
+  round_number: number;
+  status: string;
+  round_objective: string;
+  run_id: string | null;
+  decision_ids: string[];
+  action_ids: string[];
+  became_current_best: boolean;
+  trials_consumed?: number;
+  runtime_minutes?: number;
+  end_reason: string | null;
+  candidate_ref: AgentReference | null;
+  comparison_result: {
+    comparable: boolean;
+    required_objectives_satisfied?: boolean;
+    primary_delta: number | null;
+    cv_std_delta?: number | null;
+    resource_constraints_satisfied?: boolean;
+    promotion_decision: string;
+    reasons: string[];
+    template: "performance" | "stability" | "minority" | "deployment" | "custom";
+    deployment_friendly: boolean;
+    guardrails: Array<{ guardrail_id: string; label: string; status: "satisfied" | "violated" | "evidence_missing" | "unsupported"; actual_value: number | null; threshold: number | null; class_label: string | null; reason: string; required: boolean }>;
+  } | null;
+};
+export type AgentDecision = {
+  decision_id: string;
+  round_id: string;
+  insight_ids: string[];
+  decision_type: string;
+  reason: string;
+  source: "rule_based";
+};
+export type AgentAction = {
+  action_id: string;
+  decision_id: string;
+  round_id: string;
+  action_type: string;
+  status: string;
+  trigger: Record<string, unknown>;
+  operations: Array<Record<string, unknown>>;
+  estimated_cost: Record<string, unknown>;
+  expected_effect: Record<string, unknown>;
+  risk_level: string;
+  permission_result: Record<string, unknown> | null;
+};
+export type AgentPlanDelta = {
+  operation_type: "expand_model_search_space" | "narrow_model_search_space" | "reduce_model_complexity" | "increase_model_complexity";
+  target_model_id: string;
+  target_parameter: string;
+  before_values: unknown[];
+  after_values: unknown[];
+  reason: string;
+  evidence_sources: string[];
+  estimated_trial_increment: number;
+  authorization_result: string;
+  validator_result: string;
+  compiler_result: string;
+};
+export type AgentTrialAllocationDelta = {
+  operation_type: "allocate_model_trials";
+  target_model_id: string;
+  before_trials: number;
+  after_trials: number;
+  reason: string;
+  evidence_refs: string[];
+  previous_rank: number | null;
+  previous_score: number | null;
+  cv_std: number | null;
+  expected_total_trials: number;
+  remaining_budget: number;
+  available_parameter_combinations: number;
+  expected_actual_trials: number;
+  quota_limited_by_grid: boolean;
+  authorization_result: string;
+  validator_result: string;
+  compiler_result: string;
+};
+export type AgentMinorityOptimizationDelta = {
+  operation_type: "set_class_weight_policy" | "tune_decision_threshold" | "class_imbalance_strategy_preview";
+  target_model_id: string;
+  target_class_label: string;
+  before: unknown;
+  after: unknown;
+  reason: string;
+  evidence_refs: string[];
+  expected_effect: Record<string, unknown>;
+  precision_recall_tradeoff: Record<string, unknown>;
+  risk_notice: string;
+  authorization_result: string;
+  validator_result: string;
+  compiler_result: string;
+};
+export type AgentCandidatePlan = {
+  candidate_plan_id: string;
+  round_id: string;
+  action_ids: string[];
+  permission_report: Record<string, unknown>;
+  constraint_report: Record<string, unknown>;
+  plan_deltas: Array<AgentPlanDelta | AgentTrialAllocationDelta | AgentMinorityOptimizationDelta>;
+  plan: ExperimentPlan;
+};
+export type AgentLineageEvent = {
+  lineage_event_id: string;
+  round_id: string | null;
+  event_type: string;
+  entity_type: string;
+  entity_id: string;
+  timestamp: string;
+  actor_type: string;
+  reason_code: string;
+  reason: string;
+  evidence_refs: string[];
+};
+export type AgentSessionDetail = {
+  session: AgentSession;
+  rounds: AgentRound[];
+  decisions: AgentDecision[];
+  actions: AgentAction[];
+  candidate_plans: AgentCandidatePlan[];
+  executable_plans: Array<Record<string, unknown>>;
+  lineage: AgentLineageEvent[];
+  pareto_summary?: Array<{ category: "performance" | "stability" | "deployment" | "minority"; label: string; status: "available" | "evidence_missing"; round_id: string | null; run_id: string | null; model_id: string | null; value: number | null; reason: string }>;
+};
+export type AgentDryRunResponse = {
+  session: AgentSession;
+  round: AgentRound;
+  decision: AgentDecision;
+  action: AgentAction;
+  candidate_plan: AgentCandidatePlan;
+};
 
 export type SettingsPreview = {
   agent_mode: "auto" | "rule" | "llm";
@@ -501,4 +845,235 @@ export type SettingsPreview = {
   model: string;
   temperature: number;
   timeout: number;
+};
+
+export type WorkspaceCategoryUsage = {
+  category:
+    "uploads" | "plans" | "experiments" | "agent" | "exports" | "temporary";
+  file_count: number;
+  size_bytes: number;
+};
+export type WorkspaceInventory = {
+  generated_at: string;
+  total_file_count: number;
+  total_size_bytes: number;
+  categories: WorkspaceCategoryUsage[];
+  retention_policy: string;
+};
+export type WorkspaceCleanupPlan = {
+  cleanup_id: string;
+  created_at: string;
+  expires_at: string;
+  candidates: Array<{
+    category: WorkspaceCategoryUsage["category"];
+    relative_path: string;
+    size_bytes: number;
+    protected: boolean;
+    reason: string;
+  }>;
+  deletable_file_count: number;
+  deletable_size_bytes: number;
+};
+export type WorkspaceCleanupResult = {
+  cleanup_id: string;
+  deleted_file_count: number;
+  deleted_size_bytes: number;
+  skipped_file_count: number;
+};
+export type ModelExportRecord = {
+  schema_version: string;
+  export_id: string;
+  run_id: string;
+  model_id: string;
+  status: string;
+  package_path: string;
+  manifest_path: string;
+  deployment_validation_path: string | null;
+  created_at: string;
+  error: string | null;
+};
+export type ModelPackageManifest = {
+  schema_version: "1.0";
+  package_id: string;
+  created_at: string;
+  source_run_id: string;
+  source_plan_id: string | null;
+  source_dataset_sha256: string | null;
+  model_id: string;
+  model_format: "python_pickle";
+  features: Array<{ name: string; dtype: string; required: boolean }>;
+  target_name: string;
+  label_mapping: Record<string, unknown>;
+  best_params: Record<string, unknown>;
+  metric_summary: Record<string, number | null>;
+  runtime_environment: Record<string, string>;
+  files: Array<{ path: string; size_bytes: number; sha256: string }>;
+  load_validation_status: "pending" | "passed" | "failed";
+  limitations: string[];
+};
+export type DeploymentValidationArtifact = {
+  schema_version: "1.0";
+  artifact_id: string;
+  created_at: string;
+  export_id: string;
+  flash: {
+    status: string;
+    value: number | null;
+    unit: string | null;
+    method: string | null;
+    assumptions: string[];
+  };
+  host_inference: {
+    status: string;
+    batch_size: number;
+    warmup_runs: number;
+    repetitions: number;
+    latency_ms_p50: number | null;
+    latency_ms_p95: number | null;
+    latency_ms_p99: number | null;
+    throughput_per_second: number | null;
+    host_environment: Record<string, string>;
+  };
+  ram: {
+    status: string;
+    value: number | null;
+    unit: string | null;
+    method: string | null;
+    assumptions: string[];
+  };
+  target_device: { status: string; assumptions: string[] };
+  package_load_valid: boolean;
+  input_schema_valid: boolean;
+  output_valid: boolean;
+  limitations: string[];
+};
+export type ExperimentIntelligenceReport = {
+  schema_version: "1.0";
+  report_id: string;
+  created_at: string;
+  rule_set_version: string;
+  source_run_id: string;
+  baseline_run_id: string | null;
+  comparability: ExperimentComparisonResponse["comparability"];
+  statements: Array<{
+    statement_id: string;
+    kind: "observation" | "inference" | "recommendation";
+    code: string;
+    message: string;
+    severity: "info" | "warning" | "critical";
+    evidence: Array<{
+      source: { entity_type: string; entity_id: string };
+      field: string | null;
+      value?: unknown;
+    }>;
+    auto_execute: false;
+  }>;
+  deployment_readiness: string | null;
+  limitations: string[];
+};
+export type LLMSettings = {
+  provider_type: "openai_compatible" | "ollama" | "deepseek_glm" | "disabled";
+  base_url: string;
+  model: string;
+  api_key_configured: boolean;
+  timeout_seconds: number;
+  enabled: boolean;
+  privacy_mode: boolean;
+  last_connection_status: "untested" | "available" | "unavailable";
+  last_connection_error: string | null;
+  updated_at: string;
+  effective_mode: "rule" | "llm" | "rule_fallback";
+};
+export type AlgorithmReportManifest = {
+  schema_version: "1.0";
+  report_id: string;
+  run_id: string;
+  generated_at: string;
+  generated_by: "rule" | "llm_draft";
+  report_format: "html" | "markdown" | "json";
+  limitations: string[];
+  checksum: string;
+  file_path: string;
+  file_size_bytes: number;
+};
+export type DeploymentCodePreview = {
+  schema_version: "1.0";
+  preview_id: string;
+  export_id: string;
+  package_id: string;
+  run_id: string;
+  generated_at: string;
+  target_language: "python" | "c-interface" | "both";
+  preview_type: "deployment_code_preview";
+  files: Array<{ path: string; size_bytes: number; sha256: string }>;
+  limitations: string[];
+  warnings: string[];
+  source_manifest_checksum: string;
+  generator_version: string;
+};
+export type AdvisorChange = {
+  change_id: string;
+  field:
+    | "models"
+    | "search_budget"
+    | "metric"
+    | "validation"
+    | "reproduce"
+    | "model_package"
+    | "deployment_validation"
+    | "data_risk_review";
+  operation: string;
+  proposed_value: unknown;
+  reason: string;
+  evidence: string[];
+  requires_reauthorization: boolean;
+  executable: false;
+};
+export type ExperimentSuggestion = {
+  schema_version: "1.0";
+  suggestion_id: string;
+  source_run_id: string;
+  provider: string;
+  model: string;
+  created_at: string;
+  input_summary_hash: string;
+  llm_usage: Record<string, unknown>;
+  safety_mode: "summary_only_human_gated";
+  observations: Array<{
+    kind: "observed_fact" | "inferred_issue" | "recommendation";
+    message: string;
+    evidence: string[];
+  }>;
+  risks: string[];
+  proposed_changes: AdvisorChange[];
+  expected_benefits: string[];
+  expected_costs: string[];
+  validation_required: string[];
+  forbidden_changes_detected: string[];
+  evidence_references: Array<{
+    source: string;
+    field: string | null;
+    summary: string;
+  }>;
+  limitations: string[];
+  status: "draft" | "rejected" | "converted" | "abandoned";
+  can_create_draft: boolean;
+  fallback_reason: string | null;
+};
+export type AdvisorCandidateDraft = {
+  suggestion_id: string;
+  source_run_id: string;
+  source_plan_id: string;
+  original_plan: Record<string, unknown>;
+  applied_changes: AdvisorChange[];
+  reasons: string[];
+  evidence_references: ExperimentSuggestion["evidence_references"];
+  risks: string[];
+  requires_reauthorization: boolean;
+  validation_chain: string[];
+  dataset: DatasetSummary;
+  review: import("./setupV2").AIReview;
+  preview: import("./setupV2").PlanPreviewV2;
+  next_step: "plan_preview";
+  executable: false;
 };

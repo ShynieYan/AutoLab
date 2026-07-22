@@ -1,5 +1,9 @@
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional, Tuple
 from uuid import uuid4
+
+import pandas as pd
 
 from app.planner.constraint_validator import validate_plan_constraints
 from app.planner.constraints import ResolvedExperimentConstraints
@@ -45,6 +49,10 @@ def check_execution_capability(plan) -> CapabilityCheck:
         )
 
     items: list[CapabilityItem] = []
+    logo_fold_count = None
+    if plan.validation.strategy == "leave_one_group_out":
+        logo_items, logo_fold_count = _check_leave_one_group_out_dataset(plan)
+        items.extend(logo_items)
     if plan.trial_budget == "deep":
         items.append(CapabilityItem(
             field="search_budget",
@@ -114,7 +122,7 @@ def check_execution_capability(plan) -> CapabilityCheck:
 
         if plan.trial_budget != "deep":
             trial_count = sum(len(iter_param_grid(model.id, plan.task.task_type, plan.trial_budget)) for model in feedback.executed_models)
-            folds = plan.validation.folds or 5
+            folds = logo_fold_count or plan.validation.folds or 5
             items.append(CapabilityItem(
                 field="search_budget",
                 label="搜索预算",
@@ -133,6 +141,76 @@ def check_execution_capability(plan) -> CapabilityCheck:
         checked_at=checked_at,
         items=items,
     )
+
+
+def _check_leave_one_group_out_dataset(plan) -> Tuple[List[CapabilityItem], Optional[int]]:
+    group_column = plan.validation.group_column
+    if not group_column:
+        return [CapabilityItem(
+            field="validation.group_column", label="分组字段", status="unsupported",
+            requested_value=None, effective_value=None,
+            message="Leave-One-Group-Out 需要选择 Group / Subject 字段。",
+        )], None
+
+    source_path = Path(plan.source_path) if plan.source_path else None
+    if source_path is None or not source_path.is_file():
+        return [CapabilityItem(
+            field="validation.dataset", label="验证数据检查", status="unsupported",
+            requested_value=str(source_path) if source_path else None, effective_value=None,
+            message="无法读取数据文件，不能确认 Leave-One-Group-Out 是否可执行。",
+        )], None
+    try:
+        frame = pd.read_csv(source_path, usecols=[group_column, plan.target_column])
+    except (ValueError, OSError) as exc:
+        return [CapabilityItem(
+            field="validation.dataset", label="验证数据检查", status="unsupported",
+            requested_value=group_column, effective_value=None,
+            message=f"无法读取 Group / Target 字段，不能执行 Leave-One-Group-Out：{exc}",
+        )], None
+
+    fold_count = int(frame[group_column].nunique(dropna=False))
+    items: list[CapabilityItem] = []
+    if fold_count < 2:
+        items.append(CapabilityItem(
+            field="validation.group_count", label="分组数量", status="unsupported",
+            requested_value=fold_count, effective_value=fold_count,
+            message="Leave-One-Group-Out 至少需要 2 个不同 Group。",
+        ))
+        return items, fold_count
+
+    items.append(CapabilityItem(
+        field="validation.fold_count", label="留一组交叉验证", status="supported",
+        requested_value=fold_count, effective_value=fold_count,
+        message=f"将执行 {fold_count} 个 Fold，每个 Group 依次作为验证集。",
+    ))
+
+    if plan.task.task_type == "classification":
+        invalid_training = False
+        single_class_validation = False
+        groups = frame[group_column]
+        for group in pd.unique(groups):
+            held_out = groups.eq(group) if not pd.isna(group) else groups.isna()
+            invalid_training |= frame.loc[~held_out, plan.target_column].nunique(dropna=False) < 2
+            single_class_validation |= frame.loc[held_out, plan.target_column].nunique(dropna=False) < 2
+        if invalid_training:
+            items.append(CapabilityItem(
+                field="validation.class_coverage", label="训练折类别检查", status="unsupported",
+                requested_value=fold_count, effective_value=None,
+                message="部分 Leave-One-Group-Out 训练折类别不足，无法训练分类模型。",
+            ))
+        if single_class_validation:
+            items.append(CapabilityItem(
+                field="validation.metric_coverage", label="验证折指标提示", status="adjusted",
+                requested_value=fold_count, effective_value=fold_count,
+                message="部分验证折只包含单一类别，AUC / PR 等指标可能不可用。",
+            ))
+    if fold_count > 30:
+        items.append(CapabilityItem(
+            field="validation.cost", label="验证成本提示", status="adjusted",
+            requested_value=fold_count, effective_value=fold_count,
+            message=f"Leave-One-Group-Out 将产生 {fold_count} 个 Fold，训练成本较高。",
+        ))
+    return items, fold_count
 
 
 class ConfirmedPlanStore:
@@ -234,11 +312,16 @@ class ConfirmedPlanStore:
             raise PlanConfirmationError("PLAN_ID_INVALID", "实验方案标识格式不正确。", 400) from exc
         if record is None:
             raise PlanConfirmationError("PLAN_NOT_FOUND", "指定的实验方案不存在。", 404)
+        preview = record.preview
+        if record.status == "draft":
+            preview = preview.model_copy(update={
+                "capability_check": check_execution_capability(preview.plan),
+            })
         return PlanStateResponse(
             plan_id=plan_id,
             revision=record.revision,
             status=record.status,
-            preview=record.preview,
+            preview=preview,
             confirmed_plan=record.to_confirmed_plan(),
         )
 

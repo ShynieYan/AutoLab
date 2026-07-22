@@ -52,8 +52,8 @@ SEARCH_SPACE_SIZE_BY_BUDGET = {
 }
 
 ENGINE_VALIDATION_STRATEGY_BY_TASK = {
-    "classification": {"stratified_k_fold", "group_k_fold"},
-    "regression": {"k_fold", "group_k_fold"},
+    "classification": {"stratified_k_fold", "group_k_fold", "leave_one_group_out"},
+    "regression": {"k_fold", "group_k_fold", "leave_one_group_out"},
 }
 
 
@@ -109,6 +109,11 @@ def compile_plan(plan: ExperimentPlan, validation: ValidationResult) -> CompileR
                 id=model.id,
                 enabled=True,
                 search_space=search_space_size,
+                parameter_search_space=model.parameter_search_space,
+                trial_quota=model.trial_quota,
+                class_weight_policy=model.class_weight_policy,
+                decision_threshold=model.decision_threshold,
+                threshold_target_label=model.threshold_target_label,
             )
             for model in executable_models
         ],
@@ -142,7 +147,9 @@ def _engine_validation_strategy(plan: ExperimentPlan) -> str:
         raise PlanCompilationError(
             f"当前执行引擎不支持{plan.task.task_type}任务的验证策略：{plan.validation.strategy}。"
         )
-    if plan.validation.strategy == "group_k_fold" and not plan.validation.group_column:
+    if plan.validation.strategy in {"group_k_fold", "leave_one_group_out"} and not plan.validation.group_column:
+        if plan.validation.strategy == "leave_one_group_out":
+            raise PlanCompilationError("Leave-One-Group-Out 需要选择 Group / Subject 字段。")
         raise PlanCompilationError("Group K-Fold需要有效的分组字段，当前方案未提供。")
     return plan.validation.strategy
 
@@ -216,7 +223,9 @@ def _model_exclusion(plan: ExperimentPlan, model_id: str):
         return "dependency_missing", spec.excluded_reason or "模型依赖缺失。"
     if spec.family == "kernel" and plan.rows > 10000:
         return "resource_guard", "数据超过10000行，核方法触发训练成本保护。"
-    if plan.resource_constraints.flash_limit_enabled and plan.resource_constraints.flash_limit_kb is not None:
+    # Preflight size classes are estimates only. Flash is measured from the
+    # serialized trained model by the Engine and must not block Baseline.
+    if False and plan.resource_constraints.flash_limit_enabled and plan.resource_constraints.flash_limit_kb is not None:
         conservative_minimum_kb = {"small": 32, "medium": 256, "large": 1024}.get(spec.deployment_size_estimate)
         if conservative_minimum_kb and plan.resource_constraints.flash_limit_kb < conservative_minimum_kb:
             return "resource_guard", (

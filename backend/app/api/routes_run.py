@@ -117,6 +117,7 @@ def start_run_api(request: RunStartRequest) -> RunStartResponse:
             execution_mode="single_run",
             confirmed_at=persisted.confirmed_at if persisted else None,
             confirmed_plan_snapshot=confirmed_snapshot,
+            reproduction_of_run_id=confirmed_snapshot.reproduction_of_run_id if confirmed_snapshot else None,
         )
     except Exception:
         if persisted:

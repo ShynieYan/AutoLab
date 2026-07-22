@@ -8,6 +8,7 @@ test("统一映射常见实验字段", () => {
   assert.equal(metricLabel("macro_f1"), "宏平均 F1");
   assert.equal(taskTypeLabel("classification"), "分类");
   assert.equal(validationLabel("group_k_fold"), "分组 K 折交叉验证");
+  assert.equal(validationLabel("leave_one_group_out"), "留一组交叉验证 / Leave-One-Group-Out");
   assert.equal(searchBudgetLabel("standard"), "标准");
 });
 

@@ -1,134 +1,20 @@
-import { PlugZap } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
-
-import { getSettings, testConnection } from "../api/client";
-import { FormSectionCard } from "../components/FormSectionCard";
+import { Database, RefreshCcw, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { executeWorkspaceCleanup, getLLMSettings, getWorkspaceInventory, previewWorkspaceCleanup, saveLLMSettings, testLLMConnection } from "../api/client";
 import { PageHeader } from "../components/PageHeader";
-import type { SettingsPreview } from "../types/p0";
-
-const defaultSettings: SettingsPreview = {
-  agent_mode: "rule",
-  provider: "rule_based",
-  base_url: "",
-  api_key: "",
-  model: "",
-  temperature: 0.2,
-  timeout: 60
-};
+import type { LLMSettings, WorkspaceCleanupPlan, WorkspaceInventory } from "../types/p0";
 
 export function SettingsPage() {
-  const [settings, setSettings] = useState<SettingsPreview>(defaultSettings);
-  const [message, setMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    void getSettings()
-      .then(setSettings)
-      .catch(() => setSettings(defaultSettings));
-  }, []);
-
-  async function handleTest(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const response = await testConnection(settings);
-    setMessage(response.message);
-  }
-
-  return (
-    <section className="page-stack settings-page">
-      <PageHeader title="设置" description="当前使用可解释规则引擎，不接入大语言模型。" />
-
-      {message ? <div className="alert warning">{message}</div> : null}
-
-      <form className="workbench-form" onSubmit={(event) => void handleTest(event)}>
-        <FormSectionCard title="Agent 模式">
-          <div className="segmented wide">
-            {[
-              ["auto", "自动模式"],
-              ["rule", "规则模式"],
-              ["llm", "LLM 模式"]
-            ].map(([value, label]) => (
-              <button
-                key={value}
-                className={settings.agent_mode === value ? "selected" : ""}
-                type="button"
-                onClick={() => setSettings((current) => ({ ...current, agent_mode: value as SettingsPreview["agent_mode"] }))}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </FormSectionCard>
-
-        <FormSectionCard title="Provider">
-          <div className="form-grid two">
-            <label>
-              Provider
-              <select
-                value={settings.provider}
-                onChange={(event) =>
-                  setSettings((current) => ({ ...current, provider: event.target.value as SettingsPreview["provider"] }))
-                }
-              >
-                <option value="rule_based">rule_based</option>
-                <option value="openai_compatible">openai_compatible</option>
-                <option value="anthropic">anthropic</option>
-                <option value="ollama">ollama</option>
-              </select>
-            </label>
-            <label>
-              Base URL
-              <input
-                value={settings.base_url}
-                placeholder="https://api.example.com/v1"
-                onChange={(event) => setSettings((current) => ({ ...current, base_url: event.target.value }))}
-              />
-            </label>
-            <label>
-              API Key
-              <input
-                value={settings.api_key}
-                placeholder="P0 placeholder"
-                type="password"
-                onChange={(event) => setSettings((current) => ({ ...current, api_key: event.target.value }))}
-              />
-            </label>
-            <label>
-              Model
-              <input
-                value={settings.model}
-                placeholder="model name"
-                onChange={(event) => setSettings((current) => ({ ...current, model: event.target.value }))}
-              />
-            </label>
-            <label>
-              Temperature
-              <input
-                value={settings.temperature}
-                min={0}
-                max={2}
-                step={0.1}
-                type="number"
-                onChange={(event) => setSettings((current) => ({ ...current, temperature: Number(event.target.value) }))}
-              />
-            </label>
-            <label>
-              Timeout
-              <input
-                value={settings.timeout}
-                min={1}
-                type="number"
-                onChange={(event) => setSettings((current) => ({ ...current, timeout: Number(event.target.value) }))}
-              />
-            </label>
-          </div>
-        </FormSectionCard>
-
-        <div className="bottom-action left">
-          <button className="primary-button" type="submit">
-            <PlugZap size={16} />
-            测试连接
-          </button>
-        </div>
-      </form>
-    </section>
-  );
+ const [inventory,setInventory]=useState<WorkspaceInventory|null>(null),[plan,setPlan]=useState<WorkspaceCleanupPlan|null>(null),[llm,setLlm]=useState<LLMSettings|null>(null);
+ const [form,setForm]=useState({provider_type:"disabled",base_url:"",model:"",api_key:"",timeout_seconds:30,enabled:false,privacy_mode:true}); const [message,setMessage]=useState<string|null>(null),[busy,setBusy]=useState(false);
+ async function load(){setBusy(true);try{const [i,l]=await Promise.all([getWorkspaceInventory(),getLLMSettings()]);setInventory(i);setLlm(l);setForm({provider_type:l.provider_type,base_url:l.base_url,model:l.model,api_key:"",timeout_seconds:l.timeout_seconds,enabled:l.enabled,privacy_mode:l.privacy_mode});}catch(e){setMessage(e instanceof Error?e.message:"设置读取失败，请确认后端服务可用后重试。")}finally{setBusy(false)}}
+ useEffect(()=>{void load()},[]);
+ async function save(){setBusy(true);setMessage(null);try{setLlm(await saveLLMSettings({...form,api_key:form.api_key||undefined}));setForm(v=>({...v,api_key:""}));setMessage("LLM 设置已保存；密钥不会返回前端。")}catch(e){setMessage(e instanceof Error?e.message:"保存失败")}finally{setBusy(false)}}
+ async function test(){setBusy(true);try{const v=await testLLMConnection();setLlm(v);setMessage(v.last_connection_status==="available"?"连接测试成功。":"连接不可用，已回退规则模式。")}catch(e){setMessage(e instanceof Error?e.message:"连接测试失败")}finally{setBusy(false)}}
+ async function preview(){setBusy(true);try{setPlan(await previewWorkspaceCleanup(30))}finally{setBusy(false)}} async function execute(){if(!plan)return;setBusy(true);try{const r=await executeWorkspaceCleanup(plan.cleanup_id);setMessage(`已删除 ${r.deleted_file_count} 个文件。`);setPlan(null);await load()}finally{setBusy(false)}}
+ return <section className="page-stack settings-page"><PageHeader title="工作区设置" description="P2 Alpha：LLM 仅生成草稿，无法修改方案或启动实验。" />{message?<div className="alert warning">{message}</div>:null}
+ <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">LLM 设置 · Alpha</span><h2>安全接入与规则回退</h2></div><ShieldCheck/></div><div className="studio-alert warning">AutoLab 只发送数据摘要、实验摘要、评估摘要、复现摘要、部署摘要和你主动输入的非原始数据说明；不会发送原始 CSV 行、患者标识、工作区文件内容、本地路径或 API Key。LLM 只能生成草稿，不能修改目标字段、分组、已确认方案，不能启动实验、调用 Agent 或绕过校验与编译。</div><div className="detail-fact-grid"><label>服务类型<select value={form.provider_type} onChange={e=>setForm({...form,provider_type:e.target.value})}><option value="disabled">Disabled / Rule-only（仅规则）</option><option value="openai_compatible">OpenAI Compatible</option><option value="ollama">Ollama</option><option value="deepseek_glm">DeepSeek / GLM Compatible</option></select></label><label>服务地址（Base URL）<input value={form.base_url} onChange={e=>setForm({...form,base_url:e.target.value})}/></label><label>模型名称<input value={form.model} onChange={e=>setForm({...form,model:e.target.value})}/></label><label>API Key<input type="password" placeholder={llm?.api_key_configured?"已安全配置（留空保持不变）":"输入 API Key"} value={form.api_key} onChange={e=>setForm({...form,api_key:e.target.value})}/></label><label>超时时间（秒）<input type="number" min="1" max="120" value={form.timeout_seconds} onChange={e=>setForm({...form,timeout_seconds:Number(e.target.value)})}/></label><label><input type="checkbox" checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> 启用 LLM</label><label><input type="checkbox" checked={form.privacy_mode} disabled readOnly/> 隐私保护模式（强制开启）</label></div><p className="studio-note">当前模式：{modeLabel(llm?.effective_mode)} · 连接状态：{connectionLabel(llm?.last_connection_status)}</p>{llm?.last_connection_error?<p className="studio-note">最近连接失败：{llm.last_connection_error}</p>:null}<div className="studio-actions"><button className="primary-button" disabled={busy} onClick={()=>void save()}>保存设置</button><button className="secondary-button" disabled={busy||!llm} onClick={()=>void test()}>测试已保存配置</button></div></section>
+ <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">Workspace 治理</span><h2>本地数据占用</h2></div><Database/></div><p className="studio-note">{inventory?.retention_policy??"正在读取…"}</p><div className="studio-metric-strip"><Metric label="文件总数" value={inventory?.total_file_count??"-"}/><Metric label="总占用" value={formatBytes(inventory?.total_size_bytes??0)}/></div><div className="studio-actions"><button className="secondary-button" disabled={busy} onClick={()=>void load()}><RefreshCcw size={16}/>刷新</button><button className="secondary-button" disabled={busy} onClick={()=>void preview()}><Trash2 size={16}/>预览清理</button></div></section>{plan?<section className="studio-panel"><h2>安全清理预览</h2><p>{plan.deletable_file_count} 个文件，{formatBytes(plan.deletable_size_bytes)}</p><button className="primary-button" disabled={busy||!plan.deletable_file_count} onClick={()=>void execute()}>确认清理</button></section>:null}</section>
 }
+function Metric({label,value}:{label:string;value:string|number}){return <div className="studio-metric"><span>{label}</span><strong>{value}</strong></div>} function formatBytes(v:number){return v<1024?`${v} B`:v<1024**2?`${(v/1024).toFixed(1)} KB`:`${(v/1024**2).toFixed(1)} MB`}
+function modeLabel(value?:LLMSettings["effective_mode"]){return value==="llm"?"LLM 已启用":value==="rule_fallback"?"LLM 不可用，已回退规则模式":value==="rule"?"规则模式":"读取中"} function connectionLabel(value?:LLMSettings["last_connection_status"]){return value==="available"?"连接可用":value==="unavailable"?"连接不可用":value==="untested"?"尚未测试":"读取中"}

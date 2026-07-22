@@ -18,12 +18,16 @@ export function deserializeSetupSession(value: string): SetupSession | null {
       ...migrated,
       runId: parsed.runId ?? null,
       executionStatus: parsed.executionStatus ?? "idle",
-      executionMode: parsed.executionMode ?? "single_run",
+      executionMode: parsed.executionMode ?? "agent_optimization",
       agentOptimizationDraft: {
+        template: "performance",
+        strength: "standard",
         targetValue: null,
         maxRounds: 3,
         maxTotalTrials: 100,
         maxRuntimeMinutes: 120,
+        considerModelSize: false,
+        considerStability: true,
         mutableFields: ["models", "search_space", "trial_allocation", "model_complexity"],
         authorizationConfirmed: false,
         ...(parsed.agentOptimizationDraft as Partial<AgentOptimizationDraft> | undefined)
@@ -55,12 +59,23 @@ function migrateDeploymentConstraints(session: SetupSession): SetupSession {
 
 export function loadSetupSession(): SetupSession | null {
   if (typeof globalThis.localStorage === "undefined") return null;
-  const value = globalThis.localStorage.getItem(STORAGE_KEY);
-  return value ? deserializeSetupSession(value) : null;
+  try {
+    const value = globalThis.localStorage.getItem(STORAGE_KEY);
+    if (!value) return null;
+    const session = deserializeSetupSession(value);
+    if (!session) globalThis.localStorage.removeItem(STORAGE_KEY);
+    return session;
+  } catch {
+    return null;
+  }
 }
 
 export function saveSetupSession(session: SetupSession | null): void {
   if (typeof globalThis.localStorage === "undefined") return;
-  if (session) globalThis.localStorage.setItem(STORAGE_KEY, serializeSetupSession(session));
-  else globalThis.localStorage.removeItem(STORAGE_KEY);
+  try {
+    if (session) globalThis.localStorage.setItem(STORAGE_KEY, serializeSetupSession(session));
+    else globalThis.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Storage may be disabled or full. The in-memory session remains usable.
+  }
 }

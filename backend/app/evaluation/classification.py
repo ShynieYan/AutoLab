@@ -98,9 +98,12 @@ def _precision_recall(y_true: np.ndarray, scores: np.ndarray):
         predicted = scores >= threshold
         tp = (predicted & y_true).sum(); selected = predicted.sum()
         precision.append(float(tp / selected) if selected else 1.0); recall.append(float(tp / positives))
+    leading_threshold = float(thresholds[0]) + max(1e-12, abs(float(thresholds[0])) * 1e-12)
+    aligned_thresholds = [leading_threshold, *[float(item) for item in thresholds]]
     order = np.argsort(recall)
     sorted_recall = np.asarray(recall)[order]; sorted_precision = np.asarray(precision)[order]
-    return sorted_recall.tolist(), sorted_precision.tolist(), None, float(np.trapz(sorted_precision, sorted_recall))
+    sorted_thresholds = np.asarray(aligned_thresholds)[order]
+    return sorted_recall.tolist(), sorted_precision.tolist(), sorted_thresholds.tolist(), float(np.trapz(sorted_precision, sorted_recall))
 
 
 def _stable_labels(values: Sequence[Any]) -> list[Any]:
@@ -125,4 +128,5 @@ def _normalize(matrix):
 
 def _curve(kind, x, y, thresholds, auc, source, positive, limit):
     positions = deterministic_curve_indices(len(x), limit)
-    return CurveArtifact(curve_type=kind, x=take_positions(x, positions), y=take_positions(y, positions), thresholds=None, auc=auc, source=source, positive_label=str(positive))
+    sampled_thresholds = take_positions(thresholds, [position for position in positions if thresholds is not None and position < len(thresholds)]) if thresholds is not None else None
+    return CurveArtifact(curve_type=kind, x=take_positions(x, positions), y=take_positions(y, positions), thresholds=sampled_thresholds, auc=auc, source=source, positive_label=str(positive))

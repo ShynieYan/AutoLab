@@ -3,7 +3,7 @@ from app.planner.schemas import PlanModel, PlanModels, ResourceConstraints, Vali
 from tests.planner.factories import make_plan
 
 
-def test_compiler_reports_model_size_guard_instead_of_silent_filtering() -> None:
+def test_compiler_treats_preflight_flash_size_as_non_blocking_estimate() -> None:
     plan = make_plan(
         models=PlanModels(included=[
             PlanModel(id="logistic_regression", display_name="逻辑回归分类器"),
@@ -15,6 +15,6 @@ def test_compiler_reports_model_size_guard_instead_of_silent_filtering() -> None
 
     compiled = compile_plan(plan, validation)
 
-    assert [item.id for item in compiled.feedback.executed_models] == ["logistic_regression"]
-    assert [(item.id, item.reason_code) for item in compiled.feedback.filtered_models] == [("random_forest", "resource_guard")]
-    assert [item.id for item in compiled.config.models] == ["logistic_regression"]
+    assert [item.id for item in compiled.feedback.executed_models] == ["logistic_regression", "random_forest"]
+    assert compiled.feedback.filtered_models == []
+    assert [item.id for item in compiled.config.models] == ["logistic_regression", "random_forest"]

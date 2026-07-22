@@ -1,4 +1,5 @@
 import pytest
+import pandas as pd
 
 from app.setup.confirmation import (
     ConfirmedPlanStore,
@@ -116,3 +117,57 @@ def test_deep_budget_is_blocked_before_confirmation() -> None:
     assert capability.overall_status == "unsupported"
     assert capability.can_confirm is False
     assert any(item.field == "search_budget" and item.status == "unsupported" for item in capability.items)
+
+
+def test_logo_capability_reports_fold_count_and_single_class_warning(tmp_path) -> None:
+    path = tmp_path / "patients.csv"
+    pd.DataFrame({
+        "feature": list(range(8)),
+        "patient_id": ["p1", "p1", "p2", "p2", "p3", "p3", "p4", "p4"],
+        "target": [0, 0, 0, 1, 0, 1, 1, 1],
+    }).to_csv(path, index=False)
+    request = make_request("hybrid", {
+        "group": user_decision("patient_id"),
+        "validation": user_decision("leave_one_group_out"),
+    })
+    preview = build_plan_preview_v2(make_classification_summary(), request)
+    preview.plan.source_path = str(path)
+
+    capability = check_execution_capability(preview.plan)
+
+    assert capability.can_confirm is True
+    assert any("4 个 Fold" in item.message for item in capability.items)
+    assert any("单一类别" in item.message for item in capability.items)
+
+
+def test_logo_capability_blocks_training_fold_with_one_class(tmp_path) -> None:
+    path = tmp_path / "invalid-patients.csv"
+    pd.DataFrame({
+        "feature": [1, 2, 3, 4], "patient_id": ["p1", "p1", "p2", "p2"],
+        "target": [0, 0, 1, 1],
+    }).to_csv(path, index=False)
+    request = make_request("hybrid", {
+        "group": user_decision("patient_id"),
+        "validation": user_decision("leave_one_group_out"),
+    })
+    preview = build_plan_preview_v2(make_classification_summary(), request)
+    preview.plan.source_path = str(path)
+
+    capability = check_execution_capability(preview.plan)
+
+    assert capability.can_confirm is False
+    assert any("训练折类别不足" in item.message for item in capability.items)
+
+
+def test_reopening_draft_refreshes_stale_capability_check(store, monkeypatch) -> None:
+    preview = register(store)
+    stale = preview.capability_check.model_copy(update={"overall_status": "unsupported", "can_confirm": False})
+    record = store.get(preview.plan_id, preview.revision)
+    store.persistence.save(record.model_copy(update={
+        "preview": record.preview.model_copy(update={"capability_check": stale}),
+    }))
+
+    restored = store.get_latest(preview.plan_id)
+
+    assert restored.preview.capability_check.can_confirm is True
+    assert restored.preview.capability_check.overall_status == "supported"

@@ -5,8 +5,8 @@ export default defineConfig({
   plugins: [react],
   server: {
     proxy: {
-      "/api": "http://localhost:8011",
-      "/health": "http://localhost:8011"
+      "/api": process.env.AUTOLAB_API_TARGET || "http://localhost:8011",
+      "/health": process.env.AUTOLAB_API_TARGET || "http://localhost:8011"
     }
   }
 });

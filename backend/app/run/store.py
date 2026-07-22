@@ -6,7 +6,7 @@ from typing import Optional
 
 from app.automl.config_schema import ExperimentRunResult
 from app.planner.schemas import CompileFeedback, ValidationResult
-from app.run.schemas import ExperimentMetadata, RunRecord, RunStatus, RunTimelineEvent
+from app.run.schemas import ExperimentMetadata, RunRecord, RunReproducibilityEvidence, RunStatus, RunTimelineEvent
 from app.planner.schemas import ExperimentPlan
 from app.setup.schemas import ConfirmedPlan as SetupConfirmedPlan
 
@@ -33,6 +33,7 @@ class PersistentRunStore:
         confirmed_plan_snapshot: Optional[SetupConfirmedPlan] = None,
         experiment_plan_snapshot: Optional[ExperimentPlan] = None,
         experiment_metadata: Optional[ExperimentMetadata] = None,
+        reproduction_of_run_id: Optional[str] = None,
     ) -> RunRecord:
         with self._lock:
             created_time = datetime.utcnow()
@@ -52,6 +53,7 @@ class PersistentRunStore:
                 timeline_events=self._initial_timeline(
                     created_time, confirmed_at, confirmed_plan_snapshot
                 ),
+                reproduction_of_run_id=reproduction_of_run_id,
             )
             self._records[record.run_id] = record
             self.run_dir(record.run_id).mkdir(parents=True, exist_ok=True)
@@ -114,6 +116,18 @@ class PersistentRunStore:
             record.experiment_yaml_path = path
             record.updated_at = datetime.utcnow()
             self._save(record)
+            return record
+
+    def set_reproducibility(self, run_id: str, evidence: RunReproducibilityEvidence) -> RunRecord:
+        with self._lock:
+            record = self._require(run_id)
+            record.reproducibility = evidence
+            record.updated_at = datetime.utcnow()
+            self._save(record)
+            path = self.run_dir(run_id) / "reproducibility_manifest.json"
+            temp = path.with_suffix(".tmp")
+            temp.write_text(evidence.model_dump_json(indent=2), encoding="utf-8")
+            temp.replace(path)
             return record
 
     def set_compile_feedback(self, run_id: str, feedback: CompileFeedback) -> RunRecord:

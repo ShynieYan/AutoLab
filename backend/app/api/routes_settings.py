@@ -1,6 +1,6 @@
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, HTTPException
 from pydantic import BaseModel
 
 from app.automl.model_registry import list_model_specs
@@ -26,9 +26,6 @@ def get_model_capabilities(
     return ModelCapabilityResponse(models=[item.to_capability() for item in list_model_specs(task_type)])
 
 
-@router.post("/test-connection")
+@router.post("/test-connection",deprecated=True)
 def test_connection(settings: SettingsPreview) -> dict[str, str]:
-    return {
-        "status": "mock",
-        "message": f"P0 placeholder only. Provider {settings.provider} was not contacted.",
-    }
+    raise HTTPException(status_code=410,detail="旧连接测试接口已停用，请使用 /api/settings/llm/test-connection。")

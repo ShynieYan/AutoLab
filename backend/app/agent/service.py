@@ -3,11 +3,13 @@ from pathlib import Path
 from statistics import pstdev
 from typing import Optional
 
+import pandas as pd
+
 from app.agent.schemas import (
     AgentAction, AgentAuthorization, AgentDecision, AgentDryRunResponse, AgentRound,
     AgentSession, AgentSessionCreateRequest, AgentSessionDetail, BaselineReference,
     CandidatePlan, CandidateReference, ComparisonResult, ExecutablePlan, LineageEvent,
-    PermissionEnvelope, StopResolution, VersionRef,
+    GuardrailResult, MinorityOptimizationDelta, ParetoCandidateSummary, PermissionEnvelope, PlanDelta, StopResolution, TrialAllocationDelta, VersionRef,
 )
 from app.agent.store import (
     AgentObjectStores, AgentRoundStore, AgentSessionStore, LineageStore,
@@ -22,6 +24,12 @@ from app.planner.plan_validator import validate_plan
 from app.planner.schemas import PlanModel, PlanReason
 from app.automl.model_registry import get_model_spec, list_model_specs
 from app.automl.search_space import iter_param_grid
+from app.automl.parameter_space import (
+    boundary_expansion, complexity_adjustment, default_parameter_space, narrow_around_best,
+    get_parameter_protocol, grid_size,
+)
+from app.agent.multi_objective import classification_objective_metrics, objective_value, threshold_satisfied
+from app.agent.class_imbalance import propose_oof_threshold, supports_class_weight, supports_threshold_tuning
 from app.results.context_store import default_results_context_store
 from app.run.schemas import RunStatus
 from app.run.service import start_run
@@ -39,6 +47,8 @@ class AgentServiceError(ValueError):
 
 
 class AgentService:
+    CLEAR_MODEL_GAP = 0.02
+    MAX_CV_STD_WORSENING = 0.02
     def __init__(self, sessions: AgentSessionStore = default_session_store, rounds: AgentRoundStore = default_round_store, lineage: LineageStore = default_lineage_store, objects: AgentObjectStores = default_object_stores, runs: PersistentRunStore = default_run_store, artifacts: PersistentEvaluationArtifactStore = default_evaluation_artifact_store, plans: ConfirmedPlanStore = confirmed_plan_store):
         self.sessions, self.rounds, self.lineage, self.objects = sessions, rounds, lineage, objects
         self.runs, self.artifacts, self.plans = runs, artifacts, plans
@@ -49,7 +59,11 @@ class AgentService:
         if confirmed is None:
             raise AgentServiceError("CONFIRMED_PLAN_REQUIRED", "自主优化必须基于已确认的实验方案。")
         plan = confirmed.experiment_plan
-        if request.goal.dataset_ref.dataset_id != plan.dataset_id or request.goal.dataset_ref.target != plan.target_column:
+        if (
+            request.goal.dataset_ref.dataset_id != plan.dataset_id
+            or request.goal.dataset_ref.target != plan.target_column
+            or request.goal.dataset_ref.group != (plan.group_column or None)
+        ):
             raise AgentServiceError("GOAL_DATASET_MISMATCH", "实验目标与已确认方案的数据语义不一致。", 422)
         permission = request.permission_envelope
         if confirmed.experiment_control.mode == "expert":
@@ -151,9 +165,23 @@ class AgentService:
             candidate = self.objects.candidate_plans.get(ready.candidate_plan_id)
             if candidate is None: raise AgentServiceError("CANDIDATE_PLAN_MISSING", "Dry Run候选方案不可用。", 500)
         else:
-            dry = self.dry_run(session_id)
-            round_value, candidate = dry.round, dry.candidate_plan
+            try:
+                dry = self.dry_run(session_id)
+                round_value, candidate = dry.round, dry.candidate_plan
+            except AgentServiceError as exc:
+                if exc.code not in {"NO_VALID_ACTION", "DUPLICATE_ACTION"}:
+                    raise
+                current = self._session(session_id)
+                stop = StopResolution(primary_reason="no_valid_action", terminal=True, evidence=[str(exc)])
+                current = self.sessions.update(current.model_copy(update={"status": "completed", "stop_resolution": stop, "ended_at": now()}), current.session_version)
+                self._event(current, current.current_round_id, "session_stopped", "session", session_id, "system", "NO_VALID_ACTION", str(exc))
+                return self.detail(session_id)
         executable = self._compile(candidate)
+        if candidate.plan_deltas:
+            candidate = candidate.model_copy(update={
+                "plan_deltas": [item.model_copy(update={"compiler_result": "passed"}) for item in candidate.plan_deltas],
+            })
+            self.objects.candidate_plans.save(candidate.candidate_plan_id, candidate)
         estimated_trials = self._estimated_trials(executable)
         remaining_trials = session.authorization.budget_grant.max_total_trials - session.budget_consumption.trials_used
         if estimated_trials > remaining_trials:
@@ -167,7 +195,13 @@ class AgentService:
         for action_id in round_value.action_ids:
             action_value = self.objects.actions.get(action_id)
             if action_value: self.objects.actions.save(action_id, action_value.model_copy(update={"status": "consumed"}))
-        self._event(session, round_value.round_id, "plan_compiled", "executable_plan", executable.executable_plan_id, "compiler", "PLAN_COMPILED", "Candidate Plan已通过Constraint Validator和Plan Compiler。", [candidate.candidate_plan_id])
+        validation_folds = self._validation_fold_count(executable)
+        self._event(
+            session, round_value.round_id, "plan_compiled", "executable_plan", executable.executable_plan_id,
+            "compiler", "PLAN_COMPILED",
+            f"候选方案已通过约束与执行检查；预计 {estimated_trials} 个 Trial、{validation_folds} 个验证 Fold，约 {estimated_trials * validation_folds} 次模型训练。",
+            [candidate.candidate_plan_id],
+        )
         round_value = round_value.model_copy(update={"status": "running", "executable_plan_id": executable.executable_plan_id, "started_at": now()})
         self.rounds.save(round_value.round_id, round_value)
         before = {item.run_id for item in self.runs.list_runs()}
@@ -185,18 +219,24 @@ class AgentService:
         candidate_ref = self._reference(session, round_value, executable, record)
         comparison = self._compare(session, candidate_ref)
         is_first = session.baseline_ref is None
+        round_trials = self._trial_count(record)
+        # Session time budget is wall-clock runtime, not only the winning trial's
+        # fit time. This guarantees that a completed synchronous round consumes
+        # the real time that determines whether another round may start.
+        round_runtime = max(0.0, (now() - (round_value.started_at or now())).total_seconds() / 60)
         updates = {
             "status": "completed", "candidate_ref": candidate_ref, "comparison_result": comparison,
             "became_current_best": is_first or comparison.promotion_decision == "promote",
             "end_reason": "candidate_promoted" if is_first or comparison.promotion_decision == "promote" else "candidate_rejected", "ended_at": now(),
             "artifact_ids": [candidate_ref.artifact_id] if candidate_ref.artifact_id else [],
+            "trials_consumed": round_trials, "runtime_minutes": round_runtime,
         }
         self.rounds.save(round_value.round_id, round_value.model_copy(update=updates))
         session = self._session(session_id)
         consumption = session.budget_consumption.model_copy(update={
             "rounds_used": session.budget_consumption.rounds_used + 1,
-            "trials_used": session.budget_consumption.trials_used + self._trial_count(record),
-            "runtime_minutes": session.budget_consumption.runtime_minutes + sum(item.fit_time_sec for item in result.ranking) / 60,
+            "trials_used": session.budget_consumption.trials_used + round_trials,
+            "runtime_minutes": session.budget_consumption.runtime_minutes + round_runtime,
             "consecutive_failures": 0,
         })
         session_updates = {"current_round_id": round_value.round_id, "round_ids": [*session.round_ids, round_value.round_id], "budget_consumption": consumption}
@@ -222,7 +262,9 @@ class AgentService:
                 self._event(session, session.current_round_id, "session_stopped", "session", session_id, "system", stop.primary_reason.upper(), f"Session停止：{stop.primary_reason}。", stop.evidence)
                 break
             try:
-                self.run_single_round(session_id)
+                result = self.run_single_round(session_id)
+                if result.session.status in {"completed", "failed", "cancelled"}:
+                    break
             except AgentServiceError as exc:
                 if exc.code != "NO_VALID_ACTION":
                     raise
@@ -243,36 +285,158 @@ class AgentService:
             candidate_plans=[item for item in self.objects.candidate_plans.list() if item.round_id in ids],
             executable_plans=[item for item in self.objects.executable_plans.list() if any(r.executable_plan_id == item.executable_plan_id for r in round_values)],
             lineage=self.lineage.list_session(session_id),
+            pareto_summary=self._pareto_summary(session, round_values),
         )
 
     def _candidate(self, session, round_value, parent_plan, parent_plan_id):
         insights = []
-        if session.current_best_ref:
-            insights = OptimizationAdvisorService(self.runs, self.artifacts).get_insights(session.current_best_ref.run_id) or []
+        delta_spec = None
+        trial_allocation_specs = []
+        minority_delta_spec = None
+        parameter_limitation = None
+        imbalance_limitation = None
+        evidence_run_id = self._candidate_evidence_run_id(session, parent_plan_id)
+        if evidence_run_id:
+            insights = OptimizationAdvisorService(self.runs, self.artifacts).get_insights(evidence_run_id) or []
         if session.current_best_ref is None:
             action_type, operations, reason = "establish_baseline", [], "首轮执行已确认方案，建立可比较的Baseline。"
         else:
-            record = self.runs.get_run(session.current_best_ref.run_id) if session.current_best_ref else None
+            record = self.runs.get_run(evidence_run_id) if evidence_run_id else None
             allowed = set(session.authorization.permission_envelope.allowed_actions)
-            if parent_plan.trial_budget == "quick" and "expand_search_space" in allowed:
-                action_type, operations, reason = "expand_search_space", [{"operation": "set", "field": "trial_budget", "value": "standard"}], "当前为快速搜索预算，扩大搜索范围以验证领先候选的提升空间。"
-            else:
-                models = [item.model_id for item in record.result.ranking[:-1]] if record and len(record.result.ranking) > 1 else []
-                existing = {model.id for model in parent_plan.models.included}
-                addable = [spec.model_id for spec in list_model_specs(parent_plan.task.task_type, available_only=True) if spec.model_id not in existing]
-                if len(existing) < 3 and addable and "expand_model_candidates" in allowed:
-                    expanded = [model.id for model in parent_plan.models.included] + [addable[0]]
-                    action_type, operations, reason = "expand_model_candidates", [{"operation": "set", "field": "models", "value": expanded}], f"当前候选模型较少，新增{get_model_spec(addable[0], parent_plan.task.task_type).display_name_cn}扩大模型覆盖。"
-                elif models and "remove_low_value_model" in allowed:
-                    action_type, operations, reason = "remove_low_value_model", [{"operation": "set", "field": "models", "value": models}], "淘汰当前排名最低的模型，将预算集中到领先候选。"
+            ranking = record.result.ranking if record and record.result else []
+            best_row = next((item for item in ranking if item.model_id == record.result.best_model), ranking[0] if ranking else None)
+            ranked_models = [item.model_id for item in ranking]
+            models_without_last = ranked_models[:-1] if len(ranked_models) > 1 else []
+            existing_ordered = [model.id for model in parent_plan.models.included]
+            existing = set(existing_ordered)
+            addable = [spec.model_id for spec in list_model_specs(parent_plan.task.task_type, available_only=True) if spec.model_id not in existing]
+            insight_ids = {item.id for item in insights}
+            template = session.goal.optimization_template
+            resource_risk = "deployment_flash_limit_filtered" in insight_ids or template == "deployment"
+            stability_risk = "stability_cv_std_high" in insight_ids or (template == "stability" and session.current_best_ref.cv_std is not None and session.current_best_ref.cv_std > self.MAX_CV_STD_WORSENING)
+            top_models_close = "model_top1_top3_close" in insight_ids
+            clear_low_value = template != "minority" and len(ranking) > 1 and abs(ranking[0].score - ranking[-1].score) >= self.CLEAR_MODEL_GAP
+            resource_safe_models = [model_id for model_id in ranked_models if model_id in existing]
+            best_plan_model = next((item for item in parent_plan.models.included if best_row and item.id == best_row.model_id), None)
+            if best_row and not get_parameter_protocol(best_row.model_id).supported:
+                parameter_limitation = "该模型暂无可自动调整的参数，Agent 将尝试其他合法优化动作。"
+            best_space = (
+                best_plan_model.parameter_search_space
+                if best_plan_model and best_plan_model.parameter_search_space is not None
+                else default_parameter_space(best_row.model_id, parent_plan.task.task_type, parent_plan.trial_budget)
+                if best_row else {}
+            )
+            boundary = boundary_expansion(best_row.model_id, best_space, best_row.best_params) if best_row else None
+            reduce_complexity = complexity_adjustment(best_row.model_id, best_space, True) if best_row else None
+            increase_complexity = complexity_adjustment(best_row.model_id, best_space, False) if best_row else None
+            narrow_space = narrow_around_best(best_row.model_id, best_space, best_row.best_params) if best_row else None
+            best_artifact = None
+            if best_row:
+                try: best_artifact = self.artifacts.get_model_artifact(record.run_id, best_row.model_id)
+                except Exception: best_artifact = None
+            minority_metrics = classification_objective_metrics(best_artifact)
+            minority_recall = objective_value(minority_metrics, "minority_recall")
+            minority_low = template == "minority" and (minority_recall is None or minority_recall < 0.70)
+            remaining_trials = max(0, session.authorization.budget_grant.max_total_trials - session.budget_consumption.trials_used)
+            allocations = self._allocate_model_trials(parent_plan, record, remaining_trials, resource_risk, template)
+            if minority_low and minority_recall is None:
+                imbalance_limitation = "证据不足，无法执行少数类专项优化。"
+            if minority_low and minority_recall is not None and supports_class_weight(best_row.model_id) and best_plan_model and best_plan_model.class_weight_policy is None and "set_class_weight_policy" in allowed:
+                action_type, reason = "set_class_weight_policy", "少数类 Recall 低于 0.70，启用 balanced 类别权重，让训练过程提高少数类样本影响。"
+                operations = [{"operation": "set", "field": "class_weight_policy", "model_id": best_row.model_id, "before": None, "value": "balanced"}]
+                minority_delta_spec = {"model_id": best_row.model_id, "target_label": minority_metrics.get("minority_class_label"), "before": None, "after": "balanced", "evidence": ["evaluation_artifact", "minority_recall_below_threshold"], "expected": {"minority_recall": "increase", "worst_class_recall": "increase", "primary_metric": "verify_next_oof"}, "tradeoff": {"precision": "may_decrease", "recall": "expected_increase"}, "risk": "类别权重可能提高少数类 Recall，但也可能降低 Precision 或主指标，必须由下一轮 OOF 验证。"}
+            elif minority_low and minority_recall is not None and best_plan_model and (best_plan_model.class_weight_policy is not None or not supports_class_weight(best_row.model_id)) and best_plan_model.decision_threshold is None and supports_threshold_tuning(best_row.model_id) and "tune_decision_threshold" in allowed:
+                if not supports_class_weight(best_row.model_id):
+                    imbalance_limitation = "当前模型不支持类别权重自动调整，改为评估可审计的 OOF 决策阈值动作。"
+                threshold = propose_oof_threshold(best_artifact, best_row.model_id)
+                if threshold:
+                    action_type, reason = "tune_decision_threshold", "类别权重后少数类 Recall 仍偏低，基于上一轮 OOF Precision-Recall 证据调整决策阈值。"
+                    operations = [{"operation": "set", "field": "decision_threshold", "model_id": best_row.model_id, "before": threshold["before_threshold"], "value": threshold["after_threshold"], "target_label": threshold["target_class_label"]}]
+                    minority_delta_spec = {"model_id": best_row.model_id, "target_label": threshold["target_class_label"], "before": threshold["before_threshold"], "after": threshold["after_threshold"], "evidence": threshold["evidence_refs"], "expected": {"recall_before": threshold["before_recall"], "recall_after": threshold["after_recall"], "primary_metric_change": threshold["primary_metric_change"]}, "tradeoff": {"precision_before": threshold["before_precision"], "precision_after": threshold["after_precision"], "recall_before": threshold["before_recall"], "recall_after": threshold["after_recall"]}, "risk": threshold["risk"]}
                 else:
-                    raise AgentServiceError("NO_VALID_ACTION", "授权范围内没有尚未执行的合法优化动作。")
-        decision = AgentDecision(round_id=round_value.round_id, insight_ids=[item.id for item in insights], decision_type=action_type, reason=reason)
+                    imbalance_limitation = "证据不足，无法执行少数类专项优化。"
+            elif minority_low and minority_recall is not None and not supports_class_weight(best_row.model_id):
+                imbalance_limitation = "当前模型不支持类别权重自动调整。"
+            if minority_delta_spec is not None:
+                pass
+            elif clear_low_value and models_without_last and "remove_low_value_model" in allowed:
+                action_type, operations, reason = "remove_low_value_model", [{"operation": "set", "field": "models", "value": models_without_last}], "候选模型表现差距明显，优先淘汰低价值模型，而不是继续扩大其参数范围。"
+            elif resource_risk and reduce_complexity and "reduce_model_complexity" in allowed:
+                parameter, before, after = reduce_complexity
+                action_type, reason = "reduce_model_complexity", "检测到 Flash 资源风险，降低最佳候选的模型复杂度。"
+                operations = [{"operation": "set", "field": "model_parameter_space", "model_id": best_row.model_id, "parameter": parameter, "before": before, "value": after}]
+                delta_spec = (best_row.model_id, parameter, before, after, ["deployment_flash_limit_filtered"])
+            elif stability_risk and reduce_complexity and "reduce_model_complexity" in allowed:
+                parameter, before, after = reduce_complexity
+                action_type, reason = "reduce_model_complexity", "CV 标准差偏高，降低模型复杂度以控制验证波动。"
+                operations = [{"operation": "set", "field": "model_parameter_space", "model_id": best_row.model_id, "parameter": parameter, "before": before, "value": after}]
+                delta_spec = (best_row.model_id, parameter, before, after, ["stability_cv_std_high"])
+            elif stability_risk and narrow_space and "narrow_model_search_space" in allowed:
+                parameter, before, after = narrow_space
+                action_type, reason = "narrow_model_search_space", "CV 标准差偏高，围绕上一轮最佳参数收窄搜索范围。"
+                operations = [{"operation": "set", "field": "model_parameter_space", "model_id": best_row.model_id, "parameter": parameter, "before": before, "value": after}]
+                delta_spec = (best_row.model_id, parameter, before, after, ["stability_cv_std_high"])
+            elif boundary and "expand_model_search_space" in allowed:
+                parameter, before, after = boundary
+                action_type, reason = "expand_model_search_space", "上一轮最优参数位于搜索边界且目标尚未达到，扩大该模型参数范围。"
+                operations = [{"operation": "set", "field": "model_parameter_space", "model_id": best_row.model_id, "parameter": parameter, "before": before, "value": after}]
+                delta_spec = (best_row.model_id, parameter, before, after, ["best_parameter_at_boundary"])
+            elif resource_risk and resource_safe_models and set(resource_safe_models) != existing and "remove_low_value_model" in allowed:
+                action_type, operations, reason = "remove_low_value_model", [{"operation": "set", "field": "models", "value": resource_safe_models}], "检测到 Flash 资源风险，移除未进入有效排名的超限候选。"
+            elif top_models_close and boundary and "expand_model_search_space" in allowed:
+                parameter, before, after = boundary
+                action_type, reason = "expand_model_search_space", "领先模型表现接近，优先扩大 Top 模型的边界参数范围。"
+                operations = [{"operation": "set", "field": "model_parameter_space", "model_id": best_row.model_id, "parameter": parameter, "before": before, "value": after}]
+                delta_spec = (best_row.model_id, parameter, before, after, ["model_top1_top3_close", "best_parameter_at_boundary"])
+            elif top_models_close and parent_plan.trial_budget == "quick" and "expand_search_space" in allowed:
+                action_type, operations, reason = "expand_search_space", [{"operation": "set", "field": "trial_budget", "value": "standard"}], "领先模型分数接近，将搜索预算档位从快速提升为标准以增加验证深度。"
+            elif len(existing_ordered) > 1 and allocations and "allocate_model_trials" in allowed:
+                action_type = "allocate_model_trials"
+                operations = [{"operation": "set", "field": "model_trial_quotas", "value": {item["model_id"]: item["after_trials"] for item in allocations}}]
+                reason = "根据上一轮排名、指标差距、CV 稳定性、参数空间和资源风险，在剩余授权预算内重新分配模型 Trial。"
+                trial_allocation_specs = allocations
+            elif len(existing) < 3 and addable and "expand_model_candidates" in allowed:
+                expanded = [*existing_ordered, addable[0]]
+                action_type, operations, reason = "expand_model_candidates", [{"operation": "set", "field": "models", "value": expanded}], f"当前候选模型不足，新增{get_model_spec(addable[0], parent_plan.task.task_type).display_name_cn}扩大模型覆盖。"
+            elif parent_plan.trial_budget == "quick" and "expand_search_space" in allowed:
+                action_type, operations, reason = "expand_search_space", [{"operation": "set", "field": "trial_budget", "value": "standard"}], "当前证据尚不足以淘汰模型，将搜索预算档位从快速提升为标准。"
+            elif increase_complexity and "increase_model_complexity" in allowed:
+                parameter, before, after = increase_complexity
+                action_type, reason = "increase_model_complexity", "主指标保持稳定但尚未达到目标，适度提高最佳模型复杂度继续搜索。"
+                operations = [{"operation": "set", "field": "model_parameter_space", "model_id": best_row.model_id, "parameter": parameter, "before": before, "value": after}]
+                delta_spec = (best_row.model_id, parameter, before, after, ["primary_metric_stable_below_target"])
+            elif models_without_last and "remove_low_value_model" in allowed:
+                action_type, operations, reason = "remove_low_value_model", [{"operation": "set", "field": "models", "value": models_without_last}], "当前没有可执行的风险专项动作，淘汰排名最低的模型继续验证候选集中后的表现。"
+            else:
+                raise AgentServiceError("NO_VALID_ACTION", imbalance_limitation or "已分析当前结果，但授权范围内没有尚未执行的合法优化动作。")
         dedupe = f"{session.session_id}:{action_type}:{operations}"
-        if any(item.deduplication_key == dedupe and item.status not in {"failed", "cancelled"} for item in self.objects.actions.list()):
-            raise AgentServiceError("DUPLICATE_ACTION", "相同Agent Action已经生成，禁止重复执行。")
-        required_permission = {"expand_search_space": "search_space", "remove_low_value_model": "models", "expand_model_candidates": "models"}.get(action_type)
-        action = AgentAction(decision_id=decision.decision_id, round_id=round_value.round_id, action_type=action_type, trigger={"insight_ids": decision.insight_ids, "reason": reason}, target_fields=[op.get("field") for op in operations], operations=operations, permission_required=[required_permission] if required_permission else [], estimated_cost={"additional_trials": min(30, session.authorization.budget_grant.max_total_trials - session.budget_consumption.trials_used), "expected_runtime_minutes": 20}, expected_effect={"target_metric": self._primary(session).metric, "direction": "increase", "confidence_source": "rule_based_heuristic", "rationale": reason}, risk_level="low", deduplication_key=dedupe)
+        existing_dedupes = {item.deduplication_key for item in self.objects.actions.list() if item.status not in {"failed", "cancelled"}}
+        if dedupe in existing_dedupes and session.current_best_ref is not None:
+            # A rejected candidate leaves Current Best unchanged. Do not repeat
+            # the same mutation; try the next evidence-compatible authorized
+            # operation so patience can observe a second independent attempt.
+            if action_type != "expand_search_space" and parent_plan.trial_budget == "quick" and "expand_search_space" in allowed:
+                action_type = "expand_search_space"
+                operations = [{"operation": "set", "field": "trial_budget", "value": "standard"}]
+                reason = "上一项候选调整未形成有效提升且不能重复执行，改为扩大搜索预算档位继续验证。"
+                delta_spec = None
+                trial_allocation_specs = []
+                minority_delta_spec = None
+            elif action_type != "remove_low_value_model" and models_without_last and "remove_low_value_model" in allowed:
+                action_type = "remove_low_value_model"
+                operations = [{"operation": "set", "field": "models", "value": models_without_last}]
+                reason = "上一项候选调整未形成有效提升且不能重复执行，改为淘汰低价值模型继续验证。"
+                delta_spec = None
+                trial_allocation_specs = []
+                minority_delta_spec = None
+            dedupe = f"{session.session_id}:{action_type}:{operations}"
+        if dedupe in existing_dedupes:
+            raise AgentServiceError("DUPLICATE_ACTION", "相同Agent Action已经生成，且没有其他已授权的有效调整可执行。")
+        decision = AgentDecision(round_id=round_value.round_id, insight_ids=[item.id for item in insights], decision_type=action_type, reason=reason)
+        required_permission = {"expand_search_space": "search_space", "remove_low_value_model": "models", "expand_model_candidates": "models", "expand_model_search_space": "search_space", "narrow_model_search_space": "search_space", "reduce_model_complexity": "model_complexity", "increase_model_complexity": "model_complexity", "allocate_model_trials": "trial_allocation", "set_class_weight_policy": "class_imbalance", "tune_decision_threshold": "class_imbalance", "class_imbalance_strategy_preview": "class_imbalance"}.get(action_type)
+        supported_insights = {"model_top1_top3_close", "deployment_flash_limit_filtered", "stability_cv_std_high"}
+        unsupported_insights = [item.model_dump(mode="json") for item in insights if item.id not in supported_insights]
+        action = AgentAction(decision_id=decision.decision_id, round_id=round_value.round_id, action_type=action_type, trigger={"insight_ids": decision.insight_ids, "reason": reason, "recognized_insights": [item.model_dump(mode="json") for item in insights], "unhandled_insights": unsupported_insights, "parameter_space_limitation": parameter_limitation, "class_imbalance_limitation": imbalance_limitation}, target_fields=[op.get("field") for op in operations], operations=operations, permission_required=[required_permission] if required_permission else [], estimated_cost={"additional_trials": min(30, session.authorization.budget_grant.max_total_trials - session.budget_consumption.trials_used), "expected_runtime_minutes": 20}, expected_effect={"target_metric": self._primary(session).metric, "direction": "increase", "confidence_source": "rule_based_heuristic", "rationale": reason}, risk_level="low", deduplication_key=dedupe)
         permission = self._permission(session, action)
         plan = parent_plan
         for op in operations:
@@ -288,11 +452,75 @@ class AgentService:
                 plan = plan.model_copy(update={"models": plan.models.model_copy(update={"included": kept})})
             elif op["field"] == "trial_budget":
                 plan = plan.model_copy(update={"trial_budget": op["value"]})
+            elif op["field"] == "model_parameter_space":
+                changed = []
+                for model in plan.models.included:
+                    if model.id != op["model_id"]:
+                        changed.append(model)
+                        continue
+                    current_space = model.parameter_search_space or default_parameter_space(model.id, plan.task.task_type, plan.trial_budget)
+                    updated_space = {**current_space, op["parameter"]: list(op["value"])}
+                    changed.append(model.model_copy(update={"parameter_search_space": updated_space}))
+                plan = plan.model_copy(update={"models": plan.models.model_copy(update={"included": changed})})
+            elif op["field"] == "model_trial_quotas":
+                quotas = op["value"]
+                changed = [model.model_copy(update={"trial_quota": quotas.get(model.id, 0)}) for model in plan.models.included]
+                plan = plan.model_copy(update={"models": plan.models.model_copy(update={"included": changed})})
+            elif op["field"] == "class_weight_policy":
+                changed = [model.model_copy(update={"class_weight_policy": op["value"]}) if model.id == op["model_id"] else model for model in plan.models.included]
+                plan = plan.model_copy(update={"models": plan.models.model_copy(update={"included": changed})})
+            elif op["field"] == "decision_threshold":
+                changed = [model.model_copy(update={"decision_threshold": op["value"], "threshold_target_label": op["target_label"]}) if model.id == op["model_id"] else model for model in plan.models.included]
+                plan = plan.model_copy(update={"models": plan.models.model_copy(update={"included": changed})})
         constraint = validate_plan_constraints(plan, self._constraints(session, parent_plan))
         if not permission["allowed"]: raise AgentServiceError("AUTHORIZATION_REQUIRED", "Action超出授权范围。")
         if not constraint.valid: raise AgentServiceError("CONSTRAINT_FAILED", "Candidate Plan未通过Constraint Validator。")
         action = action.model_copy(update={"status": "validated", "permission_result": permission})
-        candidate = CandidatePlan(round_id=round_value.round_id, parent_plan_id=parent_plan_id, action_ids=[action.action_id], plan=plan, permission_report=permission, constraint_report=constraint.model_dump(mode="json"))
+        plan_deltas = []
+        if delta_spec:
+            model_id, parameter, before, after, evidence = delta_spec
+            before_model = next(item for item in parent_plan.models.included if item.id == model_id)
+            after_model = next(item for item in plan.models.included if item.id == model_id)
+            before_space = before_model.parameter_search_space or default_parameter_space(model_id, plan.task.task_type, parent_plan.trial_budget)
+            after_space = after_model.parameter_search_space or default_parameter_space(model_id, plan.task.task_type, plan.trial_budget)
+            increment = grid_size(after_space) - grid_size(before_space)
+            plan_deltas.append(PlanDelta(
+                operation_type=action_type, target_model_id=model_id, target_parameter=parameter,
+                before_values=before, after_values=after, reason=reason, evidence_sources=evidence,
+                estimated_trial_increment=increment, authorization_result="allowed" if permission["allowed"] else "denied",
+                validator_result="passed" if constraint.valid else "failed",
+            ))
+        if trial_allocation_specs:
+            expected_total = sum(item["after_trials"] for item in trial_allocation_specs)
+            remaining_budget = max(0, session.authorization.budget_grant.max_total_trials - session.budget_consumption.trials_used)
+            for item in trial_allocation_specs:
+                allocated_model = next(model for model in plan.models.included if model.id == item["model_id"])
+                available_combinations = len(iter_param_grid(
+                    allocated_model.id, plan.task.task_type, plan.trial_budget,
+                    allocated_model.parameter_search_space,
+                ))
+                plan_deltas.append(TrialAllocationDelta(
+                    target_model_id=item["model_id"], before_trials=item["before_trials"],
+                    after_trials=item["after_trials"], reason=item["reason"], evidence_refs=item["evidence_refs"],
+                    previous_rank=item["previous_rank"], previous_score=item["previous_score"], cv_std=item["cv_std"],
+                    expected_total_trials=expected_total, remaining_budget=remaining_budget,
+                    available_parameter_combinations=available_combinations,
+                    expected_actual_trials=min(item["after_trials"], available_combinations),
+                    quota_limited_by_grid=available_combinations < item["after_trials"],
+                    authorization_result="allowed" if permission["allowed"] else "denied",
+                    validator_result="passed" if constraint.valid else "failed",
+                ))
+        if minority_delta_spec:
+            plan_deltas.append(MinorityOptimizationDelta(
+                operation_type=action_type, target_model_id=minority_delta_spec["model_id"],
+                target_class_label=str(minority_delta_spec["target_label"]),
+                before=minority_delta_spec["before"], after=minority_delta_spec["after"], reason=reason,
+                evidence_refs=minority_delta_spec["evidence"], expected_effect=minority_delta_spec["expected"],
+                precision_recall_tradeoff=minority_delta_spec["tradeoff"], risk_notice=minority_delta_spec["risk"],
+                authorization_result="allowed" if permission["allowed"] else "denied",
+                validator_result="passed" if constraint.valid else "failed",
+            ))
+        candidate = CandidatePlan(round_id=round_value.round_id, parent_plan_id=parent_plan_id, action_ids=[action.action_id], plan=plan, permission_report=permission, constraint_report=constraint.model_dump(mode="json"), plan_deltas=plan_deltas)
         action = action.model_copy(update={"status": "materialized", "candidate_plan_id": candidate.candidate_plan_id})
         return decision, action, candidate
 
@@ -308,12 +536,140 @@ class AgentService:
         if action.action_type in envelope.reauthorization_actions: return {"allowed": False, "result": "authorization_required"}
         return {"allowed": action.action_type in envelope.allowed_actions, "result": "allowed" if action.action_type in envelope.allowed_actions else "denied", "authorization_id": session.authorization.authorization_id}
 
+    def _allocate_model_trials(self, plan, record, remaining_trials, resource_risk=False, template="performance"):
+        """Deterministic V1 scheduler. Quotas are authorization caps, not promised grid size."""
+        if remaining_trials <= 0 or not record or not record.result:
+            return []
+        ranking = list(record.result.ranking)
+        rank_by_id = {row.model_id: row for row in ranking}
+        metrics = record.result.metrics
+        close_top = len(ranking) > 1 and abs(ranking[0].score - ranking[1].score) < self.CLEAR_MODEL_GAP
+        weights = {}
+        evidence = {}
+        reasons = {}
+        minority_values = {}
+        if template == "minority":
+            for model in plan.models.included:
+                try:
+                    artifact = self.artifacts.get_model_artifact(record.run_id, model.id)
+                except Exception:
+                    artifact = None
+                minority_values[model.id] = objective_value(classification_objective_metrics(artifact), "minority_recall")
+        best_minority = max((value for value in minority_values.values() if value is not None), default=None)
+        for model in plan.models.included:
+            row = rank_by_id.get(model.id)
+            detail = metrics.get(model.id, {}) if isinstance(metrics, dict) else {}
+            previous_trials = len(detail.get("trials", [])) if isinstance(detail, dict) else 0
+            if row is None:
+                weights[model.id] = 0
+                evidence[model.id] = ["model_failed_or_filtered"]
+                reasons[model.id] = "上一轮失败、不可执行或未进入有效排名，本轮不分配 Trial。"
+                continue
+            weight = 4 if row.rank == 1 else 2 if row.rank == 2 else 1
+            refs = [f"previous_rank:{row.rank}", f"previous_score:{row.score:.8f}"]
+            if close_top and row.rank <= 3:
+                weight = 3
+                refs.append("top_models_close")
+            fold_scores = detail.get("best_fold_scores", []) if isinstance(detail, dict) else []
+            cv_std = pstdev(fold_scores) if len(fold_scores) > 1 else 0.0
+            if cv_std > self.MAX_CV_STD_WORSENING:
+                weight = min(weight, 2)
+                refs.append("cv_stability_risk")
+            if model.parameter_search_space is not None:
+                weight += 2
+                refs.append("parameter_space_expanded_or_adjusted")
+            if template == "minority" and minority_values.get(model.id) is not None:
+                if minority_values[model.id] == best_minority:
+                    weight += 2
+                    refs.append("best_minority_recall")
+                    reasons[model.id] = "少数类 Recall 表现领先，保留更多 Trial 继续验证。"
+                elif best_minority is not None and best_minority - minority_values[model.id] >= 0.05:
+                    weight = min(weight, 1)
+                    refs.append("minority_recall_trailing")
+            if resource_risk and row.rank == 1:
+                weight = min(weight, 2)
+                refs.append("flash_or_model_size_risk")
+            if len(ranking) > 1 and abs(ranking[0].score - row.score) >= self.CLEAR_MODEL_GAP and row.rank > 1:
+                weight = min(weight, 1)
+                refs.append("clearly_trailing")
+            weights[model.id] = weight
+            evidence[model.id] = refs
+            if model.id in reasons:
+                pass
+            elif row.rank == 1:
+                reasons[model.id] = "上一轮排名第 1 且尚未达到目标，继续投入更多 Trial 深入搜索。"
+            elif close_top and row.rank <= 3:
+                reasons[model.id] = "与领先模型表现接近，采用相对均衡的 Trial 配额继续比较。"
+            else:
+                reasons[model.id] = "上一轮相对落后，减少 Trial，仅保留必要验证预算。"
+            evidence[model.id].append(f"previous_trials:{previous_trials}")
+        positive = [model.id for model in plan.models.included if weights.get(model.id, 0) > 0]
+        if not positive:
+            return []
+        target_total = min(30, remaining_trials)
+        total_weight = sum(weights[item] for item in positive)
+        quotas = {item: (target_total * weights[item]) // total_weight for item in positive}
+        for item in positive:
+            if quotas[item] == 0 and sum(quotas.values()) < target_total:
+                quotas[item] = 1
+        order = sorted(positive, key=lambda item: (-weights[item], next(i for i, m in enumerate(plan.models.included) if m.id == item)))
+        cursor = 0
+        while sum(quotas.values()) < target_total:
+            quotas[order[cursor % len(order)]] += 1
+            cursor += 1
+        output = []
+        for model in plan.models.included:
+            row = rank_by_id.get(model.id)
+            detail = metrics.get(model.id, {}) if isinstance(metrics, dict) else {}
+            folds = detail.get("best_fold_scores", []) if isinstance(detail, dict) else []
+            before = model.trial_quota if model.trial_quota is not None else len(detail.get("trials", [])) if isinstance(detail, dict) else 0
+            output.append({
+                "model_id": model.id, "before_trials": before, "after_trials": quotas.get(model.id, 0),
+                "reason": reasons[model.id], "evidence_refs": evidence[model.id],
+                "previous_rank": row.rank if row else None, "previous_score": row.score if row else None,
+                "cv_std": pstdev(folds) if len(folds) > 1 else None,
+            })
+        return output
+
     def _parent_plan(self, session):
+        exploration = self._minority_exploration_round(session)
+        if exploration and exploration.executable_plan_id:
+            executable = self.objects.executable_plans.get(exploration.executable_plan_id)
+            if executable is not None:
+                return executable.plan, executable.executable_plan_id
         if session.current_best_ref:
             executable = self.objects.executable_plans.get(session.current_best_ref.plan_id)
             if executable is not None:
                 return executable.plan, executable.executable_plan_id
         return self._confirmed_plan(session).experiment_plan, session.confirmed_plan_id
+
+    def _minority_exploration_round(self, session):
+        """Keep a validated minority-optimization chain even before promotion.
+
+        A class-weight candidate can improve minority recall without replacing the
+        performance best. Threshold tuning must build on that executed candidate
+        and its OOF artifact, while promotion still compares against Current Best.
+        """
+        if session.goal.optimization_template != "minority":
+            return None
+        for round_value in reversed(self.rounds.list_session(session.session_id)):
+            if round_value.status != "completed" or not round_value.run_id or not round_value.executable_plan_id:
+                continue
+            executable = self.objects.executable_plans.get(round_value.executable_plan_id)
+            if executable is None:
+                continue
+            if any(
+                model.class_weight_policy is not None and model.decision_threshold is None
+                for model in executable.plan.models.included
+            ):
+                return round_value
+        return None
+
+    def _candidate_evidence_run_id(self, session, parent_plan_id):
+        exploration = self._minority_exploration_round(session)
+        if exploration and exploration.executable_plan_id == parent_plan_id:
+            return exploration.run_id
+        return session.current_best_ref.run_id if session.current_best_ref else None
 
     def _constraints(self, session, plan):
         fields = {
@@ -330,35 +686,183 @@ class AgentService:
         std = pstdev(scores) if len(scores) > 1 else None
         try: artifact = self.artifacts.get_model_artifact(record.run_id, result.best_model)
         except Exception: artifact = None
-        required = self._required_satisfied(session, artifact, best.score)
-        return CandidateReference(session_id=session.session_id, round_id=round_value.round_id, dataset_ref=session.goal.dataset_ref, plan_id=executable.executable_plan_id, run_id=record.run_id, model_id=result.best_model, artifact_id=f"{record.run_id}:{result.best_model}" if artifact else None, metric=best.metric, metric_direction="minimize" if best.metric.lower() in {"rmse", "mae", "mse"} else "maximize", validation=executable.plan.validation.strategy, primary_score=best.score, cv_std=std, required_objectives_satisfied=required, risk_codes=[item.code for item in artifact.warnings] if artifact else [])
+        objective_metrics = classification_objective_metrics(artifact)
+        required = self._required_satisfied(session, artifact, best.score, objective_metrics)
+        deployment = result.metrics.get("_deployment_constraints", {}) if isinstance(result.metrics, dict) else {}
+        flash_evaluations = deployment.get("flash_evaluations", {}) if isinstance(deployment, dict) else {}
+        flash = flash_evaluations.get(result.best_model, {}) if isinstance(flash_evaluations, dict) else {}
+        resource_metrics = {
+            "flash_kb": flash.get("actual_flash_kb") if isinstance(flash, dict) else None,
+            "flash_satisfied": flash.get("satisfied") if isinstance(flash, dict) else None,
+            "flash_constraint_enabled": bool(deployment.get("flash_limit_enabled")) if isinstance(deployment, dict) else False,
+        }
+        return CandidateReference(session_id=session.session_id, round_id=round_value.round_id, dataset_ref=session.goal.dataset_ref, plan_id=executable.executable_plan_id, run_id=record.run_id, model_id=result.best_model, artifact_id=f"{record.run_id}:{result.best_model}" if artifact else None, metric=best.metric, metric_direction="minimize" if best.metric.lower() in {"rmse", "mae", "mse"} else "maximize", validation=executable.plan.validation.strategy, primary_score=best.score, cv_std=std, resource_metrics=resource_metrics, required_objectives_satisfied=required, risk_codes=[item.code for item in artifact.warnings] if artifact else [], objective_metrics=objective_metrics)
 
     def _compare(self, session, candidate):
         current = session.current_best_ref
-        if current is None: return ComparisonResult(comparable=True, required_objectives_satisfied=candidate.required_objectives_satisfied, primary_delta=None, promotion_decision="promote", reasons=["首轮候选建立Baseline和Current Best。"])
+        if current is None:
+            guardrails = self._guardrails(session, None, candidate, True, None, None)
+            return ComparisonResult(comparable=True, required_objectives_satisfied=candidate.required_objectives_satisfied, primary_delta=None, promotion_decision="promote", reasons=["首轮候选建立 Baseline 和 Current Best。"], guardrails=guardrails, template=session.goal.optimization_template)
         comparable = current.dataset_ref == candidate.dataset_ref and current.metric == candidate.metric and current.validation == candidate.validation
         delta = candidate.primary_score - current.primary_score if candidate.metric_direction == "maximize" else current.primary_score - candidate.primary_score
-        promote = comparable and candidate.required_objectives_satisfied and delta >= session.goal.minimum_primary_delta
-        return ComparisonResult(comparable=comparable, required_objectives_satisfied=candidate.required_objectives_satisfied, primary_delta=delta if comparable else None, cv_std_delta=(candidate.cv_std - current.cv_std) if candidate.cv_std is not None and current.cv_std is not None else None, promotion_decision="promote" if promote else "keep_current", reasons=["主指标达到最小提升阈值。" if promote else "未达到晋升阈值，保留当前最佳候选。"])
+        cv_delta = (candidate.cv_std - current.cv_std) if candidate.cv_std is not None and current.cv_std is not None else None
+        guardrails = self._guardrails(session, current, candidate, comparable, delta, cv_delta)
+        blocking = [item for item in guardrails if item.required and item.status != "satisfied"]
+        stability_ok = not any(item.guardrail_id == "cv_stability" for item in blocking)
+        flash_ok = not any(item.guardrail_id == "flash_size" for item in blocking)
+        evidence_ok = not any(item.guardrail_id == "evaluation_artifact" for item in blocking)
+        reasons = []
+        if not comparable: reasons.append("与当前最佳不可直接比较。")
+        if not evidence_ok: reasons.append("Evaluation Artifact 证据不足，无法确认优于当前最佳。")
+        required = [item for item in session.goal.objectives if item.priority == "required"]
+        # Older clients represented the primary target as a same-metric
+        # `required` objective. Missing that aspirational target must not prevent
+        # an improved candidate from becoming the parent of the next round.
+        hard_required_ok = candidate.required_objectives_satisfied or all(item.metric == self._primary(session).metric for item in required)
+        if not candidate.required_objectives_satisfied:
+            reasons.append("用户设定的性能目标尚未达到；如主指标已有有效提升，仍可晋升为当前最佳并继续优化。" if hard_required_ok else "用户要求的硬性目标约束尚未满足。")
+        if not stability_ok: reasons.append("CV 稳定性明显恶化，拒绝仅凭主指标提升晋升。")
+        if not flash_ok: reasons.append("模型大小不满足已授权的 Flash 硬约束。")
+        if comparable and delta < session.goal.minimum_primary_delta: reasons.append("主指标提升不足。")
+        primary_improved = delta >= session.goal.minimum_primary_delta
+        tolerance_band = abs(delta) <= self._primary(session).tolerance
+        deployment_friendly = session.goal.optimization_template == "deployment" and tolerance_band and self._deployment_better(current, candidate)
+        current_minority = objective_value(current.objective_metrics, "minority_recall")
+        candidate_minority = objective_value(candidate.objective_metrics, "minority_recall")
+        minority_friendly = session.goal.optimization_template == "minority" and current_minority is not None and candidate_minority is not None and candidate_minority - current_minority >= 0.05 and delta >= -self._primary(session).tolerance
+        promote = comparable and evidence_ok and hard_required_ok and not blocking and (primary_improved or deployment_friendly or minority_friendly)
+        if promote: reasons.append("主指标达到最小提升阈值，且稳定性、资源约束与评估证据均通过。")
+        if deployment_friendly and promote: reasons.append("主指标位于容差带内，候选模型更小或更稳定；按部署优先模板晋升，并保留其部署友好身份，不宣称为性能最佳。")
+        if minority_friendly and promote: reasons.append("少数类 Recall 明显提升且主指标未明显恶化，按少数类优先模板保留为少数类友好候选。")
+        for item in blocking: reasons.append(item.reason)
+        return ComparisonResult(comparable=comparable, required_objectives_satisfied=candidate.required_objectives_satisfied, primary_delta=delta if comparable else None, cv_std_delta=cv_delta, resource_constraints_satisfied=flash_ok, promotion_decision="promote" if promote else "keep_current", reasons=reasons, guardrails=guardrails, template=session.goal.optimization_template, deployment_friendly=deployment_friendly)
+
+    def _guardrails(self, session, current, candidate, comparable, delta, cv_delta):
+        template = session.goal.optimization_template
+        results = [GuardrailResult(
+            guardrail_id="comparability", label="与当前最佳可比",
+            status="satisfied" if comparable else "violated", required=True,
+            reason="候选与当前最佳的数据、指标和验证策略一致。" if comparable else "候选与当前最佳不可直接比较。",
+        )]
+        results.append(GuardrailResult(
+            guardrail_id="evaluation_artifact", label="Evaluation Artifact",
+            status="satisfied" if candidate.artifact_id else "evidence_missing", required=True,
+            reason="Evaluation Artifact 可用于多目标判断。" if candidate.artifact_id else "证据不足，无法确认该约束是否满足。",
+        ))
+        primary = self._primary(session)
+        if primary.target_value is not None:
+            primary_ok = threshold_satisfied(candidate.primary_score, primary.operator, primary.target_value, primary.tolerance)
+            primary_status = "satisfied" if primary_ok else "violated"
+            primary_reason = f"主指标为 {candidate.primary_score:.4f}，目标为 {primary.operator} {primary.target_value:.4f}。"
+        elif delta is None or delta >= session.goal.minimum_primary_delta:
+            primary_status, primary_reason = "satisfied", "主指标证据可用，且满足当前轮最低提升判断。"
+        else:
+            primary_status, primary_reason = "violated", "主指标提升未达到最小有效提升阈值。"
+        results.append(GuardrailResult(guardrail_id="primary_objective", label="主目标", status=primary_status, actual_value=candidate.primary_score, threshold=primary.target_value, reason=primary_reason, required=False))
+        minority_required = template == "minority" or any(item.priority == "required" and item.metric in {"minority_recall", "worst_class_recall", "positive_class_recall"} for item in session.goal.objectives)
+        if minority_required:
+            for metric, label, label_key in [
+                ("minority_recall", "少数类 Recall", "minority_class_label"),
+                ("worst_class_recall", "最差类别 Recall", "worst_class_label"),
+            ]:
+                value = objective_value(candidate.objective_metrics, metric)
+                previous = objective_value(current.objective_metrics, metric) if current else None
+                objective = next((item for item in session.goal.objectives if item.metric == metric and item.priority == "required"), None)
+                threshold = objective.target_value if objective else (previous - 0.02 if previous is not None else None)
+                if candidate.objective_metrics.get("evidence_status") == "unsupported":
+                    status, reason = "unsupported", "当前任务不支持该少数类指标，不能视为已满足。"
+                elif value is None or threshold is None:
+                    status, reason = "evidence_missing", "证据不足，无法确认该约束是否满足。"
+                else:
+                    ok = threshold_satisfied(value, objective.operator if objective else ">=", threshold, objective.tolerance if objective else 0.0)
+                    status = "satisfied" if ok else "violated"
+                    reason = f"{label} 为 {value:.4f}，约束下限为 {threshold:.4f}。" if ok else f"{label} 从 {previous:.4f} 降至 {value:.4f}，违反少数类优先目标，因此不自动晋升。"
+                results.append(GuardrailResult(
+                    guardrail_id=metric, label=label, status=status, actual_value=value,
+                    threshold=threshold, class_label=candidate.objective_metrics.get(label_key), reason=reason, required=True,
+                ))
+        stability_required = template == "stability" or any(item.field == "cv_std_worsening" and item.hard for item in session.goal.constraints)
+        if stability_required:
+            if candidate.cv_std is None or (current is not None and current.cv_std is None):
+                status, reason = "evidence_missing", "证据不足，无法确认 CV 稳定性约束是否满足。"
+            elif current is None or cv_delta is None or cv_delta <= self.MAX_CV_STD_WORSENING:
+                status, reason = "satisfied", "CV 标准差未明显恶化。"
+            else:
+                status, reason = "violated", "CV 标准差明显恶化，稳定性优先目标阻止自动晋升。"
+            results.append(GuardrailResult(guardrail_id="cv_stability", label="CV 稳定性", status=status, actual_value=candidate.cv_std, threshold=self.MAX_CV_STD_WORSENING, reason=reason, required=True))
+        flash_required = template == "deployment" or any(item.field == "flash_constraint" and item.hard for item in session.goal.constraints)
+        if flash_required:
+            state = candidate.resource_metrics.get("flash_satisfied")
+            if state is True:
+                status, reason = "satisfied", "模型 Flash 实测值满足已确认限制。"
+            elif state is False:
+                status, reason = "violated", "模型大小超过已确认的 Flash 限制。"
+            elif candidate.resource_metrics.get("flash_constraint_enabled"):
+                status, reason = "evidence_missing", "证据不足，无法确认 Flash 约束是否满足。"
+            else:
+                status, reason = "unsupported", "未设置 Flash 限制，不能把资源约束视为已满足。"
+            results.append(GuardrailResult(guardrail_id="flash_size", label="Flash / 模型大小", status=status, actual_value=candidate.resource_metrics.get("flash_kb"), reason=reason, required=True))
+        return results
+
+    @staticmethod
+    def _deployment_better(current, candidate):
+        current_flash, candidate_flash = current.resource_metrics.get("flash_kb"), candidate.resource_metrics.get("flash_kb")
+        if current_flash is not None and candidate_flash is not None and candidate_flash < current_flash:
+            return True
+        return current.cv_std is not None and candidate.cv_std is not None and candidate.cv_std < current.cv_std
 
     def _stop(self, session):
         auth = session.authorization; budget = auth.budget_grant; used = session.budget_consumption
         if auth.status != "active": return StopResolution(primary_reason="authorization_revoked", terminal=True)
         if session.current_best_ref and session.current_best_ref.required_objectives_satisfied and self._primary_target_met(session, session.current_best_ref): return StopResolution(primary_reason="goal_achieved", terminal=True, evidence=[session.current_best_ref.reference_id])
-        if used.rounds_used >= budget.max_rounds or used.trials_used >= budget.max_total_trials or used.runtime_minutes >= budget.max_runtime_minutes: return StopResolution(primary_reason="budget_exhausted", terminal=True, evidence=[f"rounds={used.rounds_used}", f"trials={used.trials_used}"])
+        # Trial/time exhaustion always closes the gate before another Run.
+        if used.trials_used >= budget.max_total_trials or used.runtime_minutes >= budget.max_runtime_minutes: return StopResolution(primary_reason="budget_exhausted", terminal=True, evidence=[f"rounds={used.rounds_used}", f"trials={used.trials_used}", f"runtime_minutes={used.runtime_minutes:.6f}"])
         if used.consecutive_failures >= budget.max_consecutive_failures: return StopResolution(primary_reason="consecutive_failures", terminal=True)
-        if used.rounds_used >= 2:
-            rounds = self.rounds.list_session(session.session_id)
-            if rounds[-1].comparison_result and (rounds[-1].comparison_result.primary_delta or 0) < session.goal.minimum_primary_delta: return StopResolution(primary_reason="no_meaningful_improvement", terminal=True, evidence=[rounds[-1].round_id])
+        patience = next((item.patience_rounds for item in auth.stop_policy.conditions if item.reason == "no_meaningful_improvement"), 2) or 2
+        compared_rounds = [item for item in self.rounds.list_session(session.session_id) if item.comparison_result and item.comparison_result.primary_delta is not None]
+        if len(compared_rounds) >= patience:
+            recent = compared_rounds[-patience:]
+            if all((item.comparison_result.primary_delta or 0) < session.goal.minimum_primary_delta for item in recent):
+                return StopResolution(primary_reason="no_meaningful_improvement", terminal=True, evidence=[item.round_id for item in recent])
+        if used.rounds_used >= budget.max_rounds: return StopResolution(primary_reason="budget_exhausted", terminal=True, evidence=[f"rounds={used.rounds_used}", f"trials={used.trials_used}", "limit=max_rounds"])
         return None
 
-    def _required_satisfied(self, session, artifact, primary_score):
-        metrics = dict(artifact.scalar_metrics) if artifact else {}; metrics.setdefault(self._primary(session).metric, primary_score)
+    def _required_satisfied(self, session, artifact, primary_score, objective_metrics=None):
+        metrics = dict(artifact.scalar_metrics) if artifact else {}
+        metrics.update(objective_metrics or {})
+        metrics.setdefault(self._primary(session).metric, primary_score)
         for obj in session.goal.objectives:
             if obj.priority != "required": continue
             value = metrics.get(obj.metric)
-            if value is None or (obj.operator == ">=" and value + obj.tolerance < obj.target_value) or (obj.operator == "<=" and value - obj.tolerance > obj.target_value): return False
+            if value is None or not threshold_satisfied(value, obj.operator, obj.target_value, obj.tolerance): return False
         return True
+
+    def _pareto_summary(self, session, rounds):
+        refs = [item.candidate_ref for item in rounds if item.candidate_ref is not None]
+        categories = []
+        def missing(category, label):
+            return ParetoCandidateSummary(category=category, label=label, status="evidence_missing", reason="证据不足，暂无法给出该候选。")
+        if refs:
+            reverse = self._primary(session).operator not in {"minimize", "<="}
+            performance = sorted(refs, key=lambda ref: ref.primary_score, reverse=reverse)[0]
+            categories.append(ParetoCandidateSummary(category="performance", label="性能最佳候选", status="available", round_id=performance.round_id, run_id=performance.run_id, model_id=performance.model_id, value=performance.primary_score, reason="按已锁定主指标确定性排序。"))
+        else: categories.append(missing("performance", "性能最佳候选"))
+        stable = [ref for ref in refs if ref.cv_std is not None]
+        if stable:
+            item = min(stable, key=lambda ref: ref.cv_std)
+            categories.append(ParetoCandidateSummary(category="stability", label="稳定性最佳候选", status="available", round_id=item.round_id, run_id=item.run_id, model_id=item.model_id, value=item.cv_std, reason="CV 标准差最低。"))
+        else: categories.append(missing("stability", "稳定性最佳候选"))
+        deployable = [ref for ref in refs if ref.resource_metrics.get("flash_kb") is not None]
+        if deployable:
+            item = min(deployable, key=lambda ref: ref.resource_metrics["flash_kb"])
+            categories.append(ParetoCandidateSummary(category="deployment", label="部署友好候选", status="available", round_id=item.round_id, run_id=item.run_id, model_id=item.model_id, value=item.resource_metrics["flash_kb"], reason="基于主机生成的序列化模型 Flash 体积；不代表设备延迟或 RAM 实测。"))
+        else: categories.append(missing("deployment", "部署友好候选"))
+        minority = [ref for ref in refs if objective_value(ref.objective_metrics, "minority_recall") is not None]
+        if minority:
+            item = max(minority, key=lambda ref: objective_value(ref.objective_metrics, "minority_recall"))
+            categories.append(ParetoCandidateSummary(category="minority", label="少数类表现最佳候选", status="available", round_id=item.round_id, run_id=item.run_id, model_id=item.model_id, value=objective_value(item.objective_metrics, "minority_recall"), reason=f"少数类 {item.objective_metrics.get('minority_class_label')} Recall 最高。"))
+        else: categories.append(missing("minority", "少数类表现最佳候选"))
+        return categories
 
     def _primary_target_met(self, session, ref):
         obj = self._primary(session)
@@ -377,10 +881,25 @@ class AgentService:
     def _estimated_trials(executable):
         plan = executable.plan
         return sum(
-            len(iter_param_grid(model.id, plan.task.task_type, plan.trial_budget))
+            min(
+                len(iter_param_grid(model.id, plan.task.task_type, plan.trial_budget, model.parameter_search_space)),
+                model.trial_quota if model.trial_quota is not None else 10**9,
+            )
             for model in plan.models.included
             if any(item.get("id") == model.id for item in executable.compile_feedback.get("executed_models", []))
         )
+    @staticmethod
+    def _validation_fold_count(executable):
+        plan = executable.plan
+        if plan.validation.strategy != "leave_one_group_out":
+            return plan.validation.folds or 5
+        if not plan.validation.group_column or not plan.source_path:
+            return 0
+        try:
+            groups = pd.read_csv(Path(plan.source_path), usecols=[plan.validation.group_column])[plan.validation.group_column]
+            return int(groups.nunique(dropna=False))
+        except (OSError, ValueError, KeyError):
+            return 0
     def _stop_before_run_for_budget(self, session, round_value, required_trials, remaining_trials):
         for action_id in round_value.action_ids:
             action_value = self.objects.actions.get(action_id)

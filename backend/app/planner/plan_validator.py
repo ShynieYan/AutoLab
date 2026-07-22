@@ -1,4 +1,6 @@
 from app.planner.schemas import ExperimentPlan, ValidationIssue, ValidationResult, ValidationSummary
+from app.automl.parameter_space import validate_parameter_space
+from app.agent.class_imbalance import supports_class_weight, supports_threshold_tuning
 
 
 SUPPORTED_TASK_TYPES = {"classification", "regression"}
@@ -78,6 +80,42 @@ def validate_plan(plan: ExperimentPlan) -> ValidationResult:
                 path="models.included",
             )
         )
+
+    for model in plan.models.included:
+        if model.class_weight_policy is not None and (plan.task.task_type != "classification" or not supports_class_weight(model.id)):
+            hard_errors.append(ValidationIssue(
+                level="error", code="class_weight_policy_unsupported",
+                message="当前模型不支持类别权重自动调整。",
+                path=f"models.{model.id}.class_weight_policy",
+            ))
+        if model.decision_threshold is not None and (plan.task.task_type != "classification" or not supports_threshold_tuning(model.id) or not model.threshold_target_label):
+            hard_errors.append(ValidationIssue(
+                level="error", code="decision_threshold_unsupported",
+                message="当前模型不支持基于 OOF 证据的阈值自动调整。",
+                path=f"models.{model.id}.decision_threshold",
+            ))
+        if model.trial_quota is not None and model.trial_quota < 0:
+            hard_errors.append(ValidationIssue(
+                level="error", code="model_trial_quota_invalid",
+                message="Model trial quota must be between 0 and 100.",
+                path=f"models.{model.id}.trial_quota",
+            ))
+        if model.parameter_search_space is None:
+            continue
+        try:
+            validate_parameter_space(model.id, model.parameter_search_space)
+        except ValueError as exc:
+            hard_errors.append(ValidationIssue(
+                level="error", code="model_parameter_space_invalid", message=str(exc),
+                path=f"models.{model.id}.parameter_search_space",
+            ))
+
+    allocated_total = sum(model.trial_quota or 0 for model in plan.models.included)
+    if allocated_total > 100:
+        hard_errors.append(ValidationIssue(
+            level="error", code="model_trial_quota_total_exceeded",
+            message="Total model trial quota cannot exceed 100.", path="models.included",
+        ))
 
     task_type = str(plan.task.task_type)
     if task_type not in SUPPORTED_TASK_TYPES:

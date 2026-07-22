@@ -18,4 +18,5 @@ def test_history_list_detail_and_compare_routes_use_persisted_assets(tmp_path, m
 
     assert history.total == 2
     assert detail.experiment.run_id == first.run_id
-    assert comparison.result_comparison.directly_comparable is True
+    assert comparison.result_comparison.directly_comparable is False
+    assert comparison.comparability.status == "evidence_insufficient"

@@ -17,6 +17,11 @@ backend/workspace/
 workspace/uploads/*
 workspace/experiments/*
 workspace/final_models/*
+workspace/reports/*
+workspace/code_previews/*
+workspace/settings/*
+workspace/suggestions/*
+workspace/demo_data/uat_*.csv
 !workspace/uploads/.gitkeep
 !workspace/experiments/.gitkeep
 !workspace/final_models/.gitkeep

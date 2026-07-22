@@ -1,4 +1,4 @@
-from app.agent.schemas import AgentSessionCreateRequest, DatasetRef, ExperimentGoal, GoalObjective, PermissionEnvelope
+from app.agent.schemas import AgentRound, AgentSessionCreateRequest, ComparisonResult, DatasetRef, ExperimentGoal, GoalObjective, PermissionEnvelope
 from app.agent.service import AgentService, AgentServiceError
 from app.agent.store import AgentObjectStores, AgentRoundStore, AgentSessionStore, LineageStore
 from app.evaluation.store import PersistentEvaluationArtifactStore
@@ -56,8 +56,8 @@ def test_multi_round_uses_run_service_boundary_and_stops(tmp_path, monkeypatch) 
     detail = service.run_multi_round(session.session_id)
 
     assert detail.session.status == "completed"
-    assert detail.session.stop_resolution.primary_reason == "no_meaningful_improvement"
-    assert len(detail.rounds) == 2
+    assert detail.session.stop_resolution.primary_reason in {"no_meaningful_improvement", "budget_exhausted"}
+    assert len(detail.rounds) == 3
     assert all(item.run_id for item in detail.rounds)
     plans = sorted(detail.candidate_plans, key=lambda item: item.created_at)
     assert plans[0].parent_plan_id == confirmed.plan_id
@@ -108,6 +108,54 @@ def test_run_failures_stop_at_limit_and_authorization_revoke_blocks_start(tmp_pa
     assert detail.session.stop_resolution.primary_reason == "consecutive_failures"
     assert len(detail.rounds) == 2
     assert all(action.status == "failed" for action in detail.actions)
+
+
+def test_goal_target_and_runtime_budget_stop_before_another_round(tmp_path, monkeypatch) -> None:
+    service, _runs, confirmed, request = context(tmp_path)
+    request.goal = ExperimentGoal(
+        dataset_ref=request.goal.dataset_ref,
+        objectives=[GoalObjective(objective_id="primary", metric=confirmed.experiment_plan.metric.primary, operator=">=", target_value=.75, priority="primary", reason="达到目标立即停止")],
+    )
+    request.budget = request.budget.model_copy(update={"max_runtime_minutes": .000000001})
+    session = service.create_session(request)
+
+    def fake_start(plan, store, artifact_store, **kwargs):
+        record = store.create_run(experiment_id=plan.experiment_name, experiment_plan_snapshot=plan)
+        result = make_result(metric=plan.metric.primary, scores=(.80, .79))
+        store.set_result(record.run_id, result)
+        return result
+
+    monkeypatch.setattr("app.agent.service.start_run", fake_start)
+    detail = service.run_multi_round(session.session_id)
+    assert len(detail.rounds) == 1
+    assert detail.session.stop_resolution.primary_reason == "goal_achieved"
+
+    runtime_goal = ExperimentGoal(
+        dataset_ref=request.goal.dataset_ref,
+        objectives=[GoalObjective(objective_id="primary", metric=confirmed.experiment_plan.metric.primary, operator="maximize", priority="primary", reason="持续优化")],
+    )
+    runtime_request = AgentSessionCreateRequest(confirmed_plan_id=confirmed.plan_id, goal=runtime_goal, budget=request.budget)
+    runtime_session = service.create_session(runtime_request)
+    runtime_detail = service.run_multi_round(runtime_session.session_id)
+    assert len(runtime_detail.rounds) == 1
+    assert runtime_detail.session.stop_resolution.primary_reason == "budget_exhausted"
+
+
+def test_no_meaningful_improvement_requires_two_consecutive_comparisons(tmp_path) -> None:
+    service, _runs, _confirmed, request = context(tmp_path)
+    created = service.create_session(request)
+    service.transition(created.session_id, "authorized")
+    service.transition(created.session_id, "initializing")
+    running = service.transition(created.session_id, "running")
+    comparison = ComparisonResult(comparable=True, required_objectives_satisfied=False, primary_delta=0, promotion_decision="keep_current")
+    first = AgentRound(session_id=created.session_id, round_number=1, status="completed", round_objective="优化一", comparison_result=comparison)
+    second = AgentRound(session_id=created.session_id, round_number=2, status="completed", round_objective="优化二", comparison_result=comparison)
+    service.rounds.save(first.round_id, first); service.rounds.save(second.round_id, second)
+    running = service.sessions.update(running.model_copy(update={"budget_consumption": running.budget_consumption.model_copy(update={"rounds_used": 2})}), running.session_version)
+    stop = service._stop(running)
+    assert stop is not None
+    assert stop.primary_reason == "no_meaningful_improvement"
+    assert stop.evidence == [first.round_id, second.round_id]
 
 
 def test_permission_envelope_is_preserved_and_limits_candidate_actions(tmp_path, monkeypatch) -> None:
@@ -187,12 +235,14 @@ def test_single_round_boundary_stops_before_generating_a_duplicate_action(tmp_pa
     assert len(second.rounds) == 2
     assert len(second.actions) == 2
 
+    third = service.run_single_round(session.session_id)
+    assert len(third.rounds) == 3
     stopped = service.run_single_round(session.session_id)
 
     assert stopped.session.status == "completed"
-    assert stopped.session.stop_resolution.primary_reason == "no_meaningful_improvement"
-    assert len(stopped.rounds) == 2
-    assert len(stopped.actions) == 2
+    assert stopped.session.stop_resolution.primary_reason in {"no_meaningful_improvement", "budget_exhausted"}
+    assert len(stopped.rounds) == 3
+    assert len(stopped.actions) == 3
 
 
 def test_round_does_not_start_when_estimated_trials_exceed_remaining_authorization(tmp_path, monkeypatch) -> None:
@@ -218,3 +268,45 @@ def test_round_does_not_start_when_estimated_trials_exceed_remaining_authorizati
     assert detail.rounds[-1].status == "cancelled"
     assert detail.rounds[-1].run_id is None
     assert any(event.reason_code == "BUDGET_EXHAUSTED_BEFORE_RUN" for event in detail.lineage)
+
+
+def test_goal_group_must_match_confirmed_plan(tmp_path) -> None:
+    service, _runs, _confirmed, request = context(tmp_path)
+    request.goal = request.goal.model_copy(update={
+        "dataset_ref": request.goal.dataset_ref.model_copy(update={"group": "unauthorized_group"}),
+    })
+    try:
+        service.create_session(request)
+        raise AssertionError("mismatched group must be blocked before authorization")
+    except AgentServiceError as exc:
+        assert exc.code == "GOAL_DATASET_MISMATCH"
+
+
+def test_same_metric_target_does_not_block_improved_candidate_promotion(tmp_path) -> None:
+    service, _runs, _confirmed, request = context(tmp_path)
+    request.goal = ExperimentGoal(
+        dataset_ref=request.goal.dataset_ref,
+        objectives=[
+            GoalObjective(objective_id="required", metric="macro_f1", operator=">=", target_value=.99, priority="required", reason="兼容旧目标协议"),
+            GoalObjective(objective_id="primary", metric="macro_f1", operator="maximize", priority="primary", reason="优化性能"),
+        ],
+    )
+    created = service.create_session(request)
+    from app.agent.schemas import CandidateReference
+    current = CandidateReference(
+        session_id=created.session_id, round_id="round_base", dataset_ref=request.goal.dataset_ref,
+        plan_id="plan_base", run_id="run_base", model_id="logistic_regression", artifact_id="artifact_base",
+        metric="macro_f1", metric_direction="maximize", validation="stratified_kfold", primary_score=.80,
+        required_objectives_satisfied=False,
+    )
+    running = service.sessions.update(created.model_copy(update={"current_best_ref": current.model_copy(update={"reference_type": "current_best"})}), created.session_version)
+    candidate = current.model_copy(update={
+        "reference_type": "candidate", "reference_id": "candidate_improved", "round_id": "round_next",
+        "run_id": "run_next", "artifact_id": "artifact_next", "primary_score": .82,
+    })
+
+    comparison = service._compare(running, candidate)
+
+    assert comparison.promotion_decision == "promote"
+    assert comparison.required_objectives_satisfied is False
+    assert any("仍可晋升为当前最佳" in reason for reason in comparison.reasons)

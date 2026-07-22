@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -49,6 +49,20 @@ class RunTimelineEvent(BaseModel):
     source: str
 
 
+class RunReproducibilityEvidence(BaseModel):
+    schema_version: Literal["1.0"] = "1.0"
+    evidence_status: Literal["complete", "evidence_insufficient"] = "evidence_insufficient"
+    dataset_sha256: Optional[str] = None
+    confirmed_plan_sha256: Optional[str] = None
+    compiled_yaml_sha256: Optional[str] = None
+    random_seed: Optional[int] = None
+    split_fingerprint: Optional[str] = None
+    split_fingerprint_kind: Literal["definition", "indices"] = "definition"
+    model_capability_snapshot: dict[str, Any] = Field(default_factory=dict)
+    runtime_environment: dict[str, str] = Field(default_factory=dict)
+    limitations: list[str] = Field(default_factory=list)
+
+
 class RunRecord(BaseModel):
     run_id: str = Field(default_factory=lambda: f"run-{uuid4().hex[:12]}")
     experiment_id: str
@@ -68,6 +82,8 @@ class RunRecord(BaseModel):
     error: Optional[str] = None
     logs: list[str] = Field(default_factory=list)
     timeline_events: list[RunTimelineEvent] = Field(default_factory=list)
+    reproduction_of_run_id: Optional[str] = None
+    reproducibility: Optional[RunReproducibilityEvidence] = None
     created_time: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)

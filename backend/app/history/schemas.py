@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
+from app.delivery.schemas import ComparabilityAssessment
 
 
 class ExperimentHistoryItem(BaseModel):
@@ -83,6 +84,7 @@ class ExperimentComparisonResponse(BaseModel):
     design_comparison: list[ComparisonValue]
     result_comparison: ExperimentResultComparison
     insights: list[HistoryRuleInsight]
+    comparability: Optional[ComparabilityAssessment] = None
 
 
 class ReproducibilityManifest(BaseModel):
@@ -105,6 +107,39 @@ class ReproducibilityManifest(BaseModel):
     evaluation_artifact_models: list[str] = Field(default_factory=list)
     runtime_environment: dict[str, str] = Field(default_factory=dict)
     limitations: list[str] = Field(default_factory=list)
+    evidence_status: Literal["complete", "evidence_insufficient"] = "evidence_insufficient"
+    confirmed_plan_sha256: Optional[str] = None
+    compiled_yaml_sha256: Optional[str] = None
+    random_seed: Optional[int] = None
+    split_fingerprint: Optional[str] = None
+    split_fingerprint_kind: Optional[Literal["definition", "indices"]] = None
+    model_capability_snapshot: dict[str, Any] = Field(default_factory=dict)
+    reproduction_of_run_id: Optional[str] = None
+
+
+class ReproductionCheck(BaseModel):
+    field: str
+    status: Literal["match", "changed", "evidence_insufficient"]
+    expected: Any = None
+    actual: Any = None
+    message: str
+
+
+class ReproductionPreflightResponse(BaseModel):
+    schema_version: Literal["1.0"] = "1.0"
+    source_run_id: str
+    overall_status: Literal["ready", "confirmation_required", "blocked", "evidence_insufficient"]
+    checks: list[ReproductionCheck] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class ReproductionComparisonResponse(BaseModel):
+    schema_version: Literal["1.0"] = "1.0"
+    source_run_id: str
+    candidate_run_id: str
+    configuration_match: bool
+    checks: list[ReproductionCheck] = Field(default_factory=list)
+    result_comparison: ExperimentResultComparison
 
 
 class HistoricalDraftResponse(BaseModel):

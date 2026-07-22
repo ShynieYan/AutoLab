@@ -59,6 +59,7 @@ class PersistedPlanRecord(BaseModel):
             confirmed_by=self.confirmed_by,
             status=self.status,
             capability_check=capability,
+            reproduction_of_run_id=self.preview.reproduction_of_run_id,
         )
 
 

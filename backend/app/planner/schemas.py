@@ -37,6 +37,11 @@ class PlanModel(BaseModel):
     id: str
     display_name: str
     reasons: list[PlanReason] = Field(default_factory=list)
+    parameter_search_space: Optional[dict[str, list[Any]]] = None
+    trial_quota: Optional[int] = Field(default=None, ge=0, le=100)
+    class_weight_policy: Optional[Literal["balanced"]] = None
+    decision_threshold: Optional[float] = None
+    threshold_target_label: Optional[str] = None
 
 
 class ExcludedModel(BaseModel):

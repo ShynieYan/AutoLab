@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -60,6 +60,7 @@ class ExperimentGoal(FrozenModel):
     revision: int = Field(default=1, ge=1)
     status: Literal["draft", "frozen", "superseded"] = "frozen"
     research_purpose: Literal["performance_optimization", "model_validation", "deployment_optimization", "error_analysis", "robustness_validation", "feature_analysis"] = "performance_optimization"
+    optimization_template: Literal["performance", "stability", "minority", "deployment", "custom"] = "performance"
     dataset_ref: DatasetRef
     objectives: list[GoalObjective]
     constraints: list[GoalConstraint] = Field(default_factory=list)
@@ -84,9 +85,9 @@ class BudgetGrant(FrozenModel):
 
 
 class PermissionEnvelope(FrozenModel):
-    mutable_fields: list[str] = Field(default_factory=lambda: ["models", "search_space", "trial_allocation", "model_complexity"])
+    mutable_fields: list[str] = Field(default_factory=lambda: ["models", "search_space", "trial_allocation", "model_complexity", "class_imbalance"])
     locked_fields: list[str] = Field(default_factory=lambda: ["dataset", "target", "group", "metric", "validation", "features"])
-    allowed_actions: list[str] = Field(default_factory=lambda: ["establish_baseline", "remove_low_value_model", "expand_model_candidates", "expand_search_space", "narrow_search_space", "reallocate_trials", "reduce_model_complexity"])
+    allowed_actions: list[str] = Field(default_factory=lambda: ["establish_baseline", "remove_low_value_model", "expand_model_candidates", "expand_search_space", "narrow_search_space", "expand_model_search_space", "narrow_model_search_space", "reduce_model_complexity", "increase_model_complexity", "allocate_model_trials", "set_class_weight_policy", "tune_decision_threshold", "class_imbalance_strategy_preview"])
     reauthorization_actions: list[str] = Field(default_factory=lambda: ["change_metric", "change_validation", "increase_session_budget"])
     prohibited_actions: list[str] = Field(default_factory=lambda: ["change_target", "modify_label", "modify_raw_data", "bypass_group_validation", "deploy_model"])
 
@@ -111,7 +112,7 @@ class StopPolicy(FrozenModel):
         StopCondition(reason="goal_achieved", priority=700, terminal=True),
         StopCondition(reason="budget_exhausted", priority=650, terminal=True),
         StopCondition(reason="no_valid_action", priority=600, terminal=True),
-        StopCondition(reason="no_meaningful_improvement", priority=550, terminal=True, minimum_delta=0.005, patience_rounds=1),
+        StopCondition(reason="no_meaningful_improvement", priority=550, terminal=True, minimum_delta=0.005, patience_rounds=2),
     ])
     conflict_resolution: Literal["highest_priority_primary_reason"] = "highest_priority_primary_reason"
     created_at: datetime = Field(default_factory=utcnow)
@@ -166,9 +167,10 @@ class BaselineReference(FrozenModel):
     validation: str
     primary_score: float
     cv_std: Optional[float] = None
-    resource_metrics: dict[str, Optional[float]] = Field(default_factory=dict)
+    resource_metrics: dict[str, Any] = Field(default_factory=dict)
     required_objectives_satisfied: bool = False
     risk_codes: list[str] = Field(default_factory=list)
+    objective_metrics: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -187,9 +189,10 @@ class CandidateReference(FrozenModel):
     validation: str
     primary_score: float
     cv_std: Optional[float] = None
-    resource_metrics: dict[str, Optional[float]] = Field(default_factory=dict)
+    resource_metrics: dict[str, Any] = Field(default_factory=dict)
     required_objectives_satisfied: bool = False
     risk_codes: list[str] = Field(default_factory=list)
+    objective_metrics: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -231,7 +234,58 @@ class CandidatePlan(FrozenModel):
     plan: ExperimentPlan
     permission_report: dict[str, Any]
     constraint_report: dict[str, Any]
+    plan_deltas: list[Union["PlanDelta", "TrialAllocationDelta", "MinorityOptimizationDelta"]] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class PlanDelta(FrozenModel):
+    operation_type: Literal["expand_model_search_space", "narrow_model_search_space", "reduce_model_complexity", "increase_model_complexity"]
+    target_model_id: str
+    target_parameter: str
+    before_values: list[Any]
+    after_values: list[Any]
+    reason: str
+    evidence_sources: list[str] = Field(default_factory=list)
+    estimated_trial_increment: int = 0
+    authorization_result: Literal["allowed", "denied"]
+    validator_result: Literal["passed", "failed"]
+    compiler_result: Literal["pending", "passed", "failed"] = "pending"
+
+
+class TrialAllocationDelta(FrozenModel):
+    operation_type: Literal["allocate_model_trials"] = "allocate_model_trials"
+    target_model_id: str
+    before_trials: int = Field(ge=0)
+    after_trials: int = Field(ge=0, le=100)
+    reason: str
+    evidence_refs: list[str] = Field(default_factory=list)
+    previous_rank: Optional[int] = None
+    previous_score: Optional[float] = None
+    cv_std: Optional[float] = None
+    expected_total_trials: int = Field(ge=0, le=100)
+    remaining_budget: int = Field(ge=0, le=100)
+    available_parameter_combinations: int = Field(ge=0)
+    expected_actual_trials: int = Field(ge=0)
+    quota_limited_by_grid: bool = False
+    authorization_result: Literal["allowed", "denied"]
+    validator_result: Literal["passed", "failed"]
+    compiler_result: Literal["pending", "passed", "failed"] = "pending"
+
+
+class MinorityOptimizationDelta(FrozenModel):
+    operation_type: Literal["set_class_weight_policy", "tune_decision_threshold", "class_imbalance_strategy_preview"]
+    target_model_id: str
+    target_class_label: str
+    before: Any
+    after: Any
+    reason: str
+    evidence_refs: list[str] = Field(default_factory=list)
+    expected_effect: dict[str, Any] = Field(default_factory=dict)
+    precision_recall_tradeoff: dict[str, Any] = Field(default_factory=dict)
+    risk_notice: str
+    authorization_result: Literal["allowed", "denied"]
+    validator_result: Literal["passed", "failed"]
+    compiler_result: Literal["pending", "passed", "failed"] = "pending"
 
 
 class ExecutablePlan(FrozenModel):
@@ -244,6 +298,17 @@ class ExecutablePlan(FrozenModel):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class GuardrailResult(FrozenModel):
+    guardrail_id: str
+    label: str
+    status: Literal["satisfied", "violated", "evidence_missing", "unsupported"]
+    actual_value: Optional[float] = None
+    threshold: Optional[float] = None
+    class_label: Optional[str] = None
+    reason: str
+    required: bool = True
+
+
 class ComparisonResult(FrozenModel):
     comparable: bool
     required_objectives_satisfied: bool
@@ -252,6 +317,20 @@ class ComparisonResult(FrozenModel):
     resource_constraints_satisfied: bool = True
     promotion_decision: Literal["promote", "keep_current", "reject"]
     reasons: list[str] = Field(default_factory=list)
+    guardrails: list[GuardrailResult] = Field(default_factory=list)
+    template: Literal["performance", "stability", "minority", "deployment", "custom"] = "performance"
+    deployment_friendly: bool = False
+
+
+class ParetoCandidateSummary(FrozenModel):
+    category: Literal["performance", "stability", "deployment", "minority"]
+    label: str
+    status: Literal["available", "evidence_missing"]
+    round_id: Optional[str] = None
+    run_id: Optional[str] = None
+    model_id: Optional[str] = None
+    value: Optional[float] = None
+    reason: str
 
 
 class AgentRound(BaseModel):
@@ -272,6 +351,8 @@ class AgentRound(BaseModel):
     candidate_ref: Optional[CandidateReference] = None
     comparison_result: Optional[ComparisonResult] = None
     became_current_best: bool = False
+    trials_consumed: int = 0
+    runtime_minutes: float = 0
     end_reason: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
     started_at: Optional[datetime] = None
@@ -345,3 +426,4 @@ class AgentSessionDetail(BaseModel):
     candidate_plans: list[CandidatePlan]
     executable_plans: list[ExecutablePlan]
     lineage: list[LineageEvent]
+    pareto_summary: list[ParetoCandidateSummary] = Field(default_factory=list)

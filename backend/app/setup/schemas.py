@@ -117,6 +117,7 @@ class PlanPreviewV2Request(SetupV2Model):
     experiment_name: Optional[str] = None
     plan_id: Optional[str] = None
     previous_revision: Optional[int] = Field(default=None, ge=1)
+    reproduction_of_run_id: Optional[str] = None
 
 
 class CapabilityItem(SetupV2Model):
@@ -150,6 +151,7 @@ class PlanPreviewV2(SetupV2Model):
     revision: int = Field(default=0, ge=0)
     status: PlanStatus = "draft"
     capability_check: Optional[CapabilityCheck] = None
+    reproduction_of_run_id: Optional[str] = None
 
 
 class PlanConfirmRequest(SetupV2Model):
@@ -172,6 +174,7 @@ class ConfirmedPlan(SetupV2Model):
     confirmed_by: str
     status: PlanStatus = "confirmed"
     capability_check: CapabilityCheck
+    reproduction_of_run_id: Optional[str] = None
 
 
 class PlanStateResponse(SetupV2Model):

@@ -54,6 +54,7 @@ const validationLabels: Record<string, string> = {
   k_fold: "K 折交叉验证",
   stratified_k_fold: "分层 K 折交叉验证",
   group_k_fold: "分组 K 折交叉验证",
+  leave_one_group_out: "留一组交叉验证 / Leave-One-Group-Out",
   train_test_split: "训练集/测试集划分"
 };
 

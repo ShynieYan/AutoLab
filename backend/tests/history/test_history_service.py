@@ -3,7 +3,7 @@ import pytest
 from app.evaluation.service import build_evaluation_artifact
 from app.evaluation.store import PersistentEvaluationArtifactStore
 from app.history.service import ExperimentHistoryService
-from app.run.schemas import ExperimentMetadata, RunStatus
+from app.run.schemas import ExperimentMetadata, RunReproducibilityEvidence, RunStatus
 from app.run.store import PersistentRunStore
 from tests.analyst.factories import make_result
 from tests.evaluation.factories import binary_oof
@@ -69,6 +69,13 @@ def test_compare_uses_confirmed_design_results_and_rule_source(tmp_path) -> None
     artifacts = PersistentEvaluationArtifactStore(tmp_path / "runs")
     confirmed = _confirmed(tmp_path)
     a, b = _run(runs, confirmed), _run(runs, confirmed, 0.03)
+    evidence = RunReproducibilityEvidence(
+        evidence_status="complete", dataset_sha256="a" * 64,
+        confirmed_plan_sha256="b" * 64, compiled_yaml_sha256="c" * 64,
+        random_seed=42, split_fingerprint="d" * 64,
+    )
+    runs.set_reproducibility(a.run_id, evidence)
+    runs.set_reproducibility(b.run_id, evidence)
     artifact = build_evaluation_artifact(
         "random_forest", 1, "binary_classification", "stratified_k_fold",
         "macro_f1", binary_oof(), "predict_proba", detail_level="full",
@@ -82,6 +89,19 @@ def test_compare_uses_confirmed_design_results_and_rule_source(tmp_path) -> None
     assert comparison.result_comparison.score_delta == pytest.approx(0.03)
     assert comparison.result_comparison.evaluation_metrics_a
     assert all(item.source == "Experiment History" for item in comparison.insights)
+    assert comparison.comparability.status == "comparable"
+
+
+def test_compare_with_same_dataset_id_but_different_hash_is_not_comparable(tmp_path) -> None:
+    runs = PersistentRunStore(tmp_path / "runs")
+    artifacts = PersistentEvaluationArtifactStore(tmp_path / "runs")
+    confirmed = _confirmed(tmp_path)
+    a, b = _run(runs, confirmed), _run(runs, confirmed, 0.03)
+    runs.set_reproducibility(a.run_id, RunReproducibilityEvidence(evidence_status="complete", dataset_sha256="a" * 64, split_fingerprint="d" * 64))
+    runs.set_reproducibility(b.run_id, RunReproducibilityEvidence(evidence_status="complete", dataset_sha256="b" * 64, split_fingerprint="d" * 64))
+    comparison = ExperimentHistoryService(runs, artifacts).compare(a.run_id, b.run_id)
+    assert comparison.comparability.status == "not_comparable"
+    assert comparison.result_comparison.score_delta is None
 
 
 def test_old_run_without_plan_remains_visible(tmp_path) -> None:

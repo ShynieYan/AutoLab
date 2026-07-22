@@ -26,7 +26,7 @@ test("启动按钮按执行状态显示中文反馈", () => {
 
 test("自主优化方案在执行后只提供查看操作，不再提供重复授权", () => {
   assert.deepEqual(confirmedPlanAction("idle", "agent_optimization"), {
-    action: "start", label: "确认授权并开始自主优化", disabled: false,
+    action: "start", label: "启动自动优化任务", disabled: false,
   });
   assert.deepEqual(confirmedPlanAction("running", "agent_optimization"), {
     action: "view_run", label: "返回运行", disabled: false,

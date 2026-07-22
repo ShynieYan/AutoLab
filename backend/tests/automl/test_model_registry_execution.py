@@ -71,7 +71,7 @@ def test_all_available_regression_models_really_run_and_rank(tmp_path: Path) -> 
         assert "xgboost_regressor" in ranked
 
 
-def test_flash_limit_filters_oversized_deployment_bundle_from_ranking(tmp_path: Path) -> None:
+def test_flash_limit_marks_oversized_model_but_preserves_performance_result(tmp_path: Path) -> None:
     path = tmp_path / "flash.csv"
     rng = np.random.RandomState(31)
     x1 = rng.normal(size=72)
@@ -83,9 +83,9 @@ def test_flash_limit_filters_oversized_deployment_bundle_from_ranking(tmp_path: 
 
     result = run_config_with_artifacts(config, tmp_path / "flash.yaml").result
 
-    assert result.status == "failed"
-    assert result.ranking == []
-    assert result.best_model is None
+    assert result.status == "completed"
+    assert [item.model_id for item in result.ranking] == ["logistic_regression"]
+    assert result.best_model == "logistic_regression"
     evaluation = result.metrics["_deployment_constraints"]["flash_evaluations"]["logistic_regression"]
     assert evaluation["actual_flash_kb"] > 1
     assert evaluation["satisfied"] is False

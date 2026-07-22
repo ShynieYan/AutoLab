@@ -18,6 +18,9 @@ from app.history.schemas import (
     TimelineItem,
     ReproducibilityManifest,
     HistoricalDraftResponse,
+    ReproductionCheck,
+    ReproductionComparisonResponse,
+    ReproductionPreflightResponse,
 )
 from app.automl.model_registry import UnsupportedModelError, get_model_spec
 from app.setup.confirmation import confirmed_plan_store
@@ -27,6 +30,8 @@ from app.setup.rule_review import build_ai_review
 from app.setup.schemas import PlanPreviewV2Request
 from app.run.schemas import RunRecord
 from app.run.store import PersistentRunStore
+from app.delivery.reproducibility import file_sha256, runtime_environment
+from app.delivery.schemas import ComparabilityAssessment
 
 
 _TIMELINE_STEPS = [
@@ -68,7 +73,8 @@ class ExperimentHistoryService:
         plan = record.experiment_plan_snapshot
         confirmed = record.confirmed_plan_snapshot
         source_path = Path(plan.source_path) if plan and plan.source_path else None
-        digest = self._file_sha256(source_path) if source_path and source_path.is_file() else None
+        evidence = record.reproducibility
+        digest = evidence.dataset_sha256 if evidence else (self._file_sha256(source_path) if source_path and source_path.is_file() else None)
         status = self.artifact_store.get_status(run_id)
         best = self._best(record)
         limitations = []
@@ -89,6 +95,61 @@ class ExperimentHistoryService:
             result_summary={"best_model": record.result.best_model if record.result else None, "best_score": best.score if best else None, "metric": best.metric if best else None},
             evaluation_artifact_models=list(status.available_models),
             runtime_environment=self._runtime_environment(), limitations=limitations,
+            evidence_status=evidence.evidence_status if evidence else "evidence_insufficient",
+            confirmed_plan_sha256=evidence.confirmed_plan_sha256 if evidence else None,
+            compiled_yaml_sha256=evidence.compiled_yaml_sha256 if evidence else None,
+            random_seed=evidence.random_seed if evidence else None,
+            split_fingerprint=evidence.split_fingerprint if evidence else None,
+            split_fingerprint_kind=evidence.split_fingerprint_kind if evidence else None,
+            model_capability_snapshot=evidence.model_capability_snapshot if evidence else {},
+            reproduction_of_run_id=record.reproduction_of_run_id,
+        )
+
+    def reproduction_preflight(self, run_id: str) -> Optional[ReproductionPreflightResponse]:
+        record = self.run_store.get_run(run_id)
+        if record is None:
+            return None
+        evidence = record.reproducibility
+        if evidence is None:
+            return ReproductionPreflightResponse(source_run_id=run_id, overall_status="evidence_insufficient", limitations=["P1.6 历史实验没有持久化 P1.7 复现证据。"])
+        plan = record.experiment_plan_snapshot
+        path = Path(plan.source_path) if plan and plan.source_path else None
+        current_hash = file_sha256(path)
+        current_environment = runtime_environment()
+        checks = [ReproductionCheck(
+            field="dataset_sha256",
+            status="match" if current_hash and current_hash == evidence.dataset_sha256 else "changed" if current_hash else "evidence_insufficient",
+            expected=evidence.dataset_sha256, actual=current_hash,
+            message="数据内容一致。" if current_hash and current_hash == evidence.dataset_sha256 else "数据内容已变化或文件不可访问。",
+        )]
+        for package, expected in evidence.runtime_environment.items():
+            actual = current_environment.get(package)
+            checks.append(ReproductionCheck(field=f"environment.{package}", status="match" if actual == expected else "changed", expected=expected, actual=actual, message="环境一致。" if actual == expected else "运行环境发生变化，需要重新确认。"))
+        changed = any(item.status == "changed" for item in checks)
+        insufficient = any(item.status == "evidence_insufficient" for item in checks)
+        return ReproductionPreflightResponse(
+            source_run_id=run_id,
+            overall_status="confirmation_required" if changed else "evidence_insufficient" if insufficient else "ready",
+            checks=checks, limitations=evidence.limitations,
+        )
+
+    def reproduction_comparison(self, source_run_id: str, candidate_run_id: str) -> Optional[ReproductionComparisonResponse]:
+        source, candidate = self.run_store.get_run(source_run_id), self.run_store.get_run(candidate_run_id)
+        if source is None or candidate is None:
+            return None
+        if candidate.reproduction_of_run_id != source_run_id:
+            raise ValueError("候选实验不是指定源实验的受控复现实验。")
+        a, b = source.reproducibility, candidate.reproducibility
+        fields = ("dataset_sha256", "confirmed_plan_sha256", "compiled_yaml_sha256", "random_seed", "split_fingerprint")
+        checks = []
+        for field in fields:
+            va, vb = getattr(a, field, None) if a else None, getattr(b, field, None) if b else None
+            status = "evidence_insufficient" if va is None or vb is None else "match" if va == vb else "changed"
+            checks.append(ReproductionCheck(field=field, status=status, expected=va, actual=vb, message="一致" if status == "match" else "证据缺失" if status == "evidence_insufficient" else "存在差异"))
+        return ReproductionComparisonResponse(
+            source_run_id=source_run_id, candidate_run_id=candidate_run_id,
+            configuration_match=all(item.status == "match" for item in checks), checks=checks,
+            result_comparison=self._result_comparison(source, candidate),
         )
 
     def create_draft_from_history(self, run_id: str) -> Optional[HistoricalDraftResponse]:
@@ -106,6 +167,7 @@ class ExperimentHistoryService:
             control=confirmed.experiment_control.model_copy(deep=True),
             field_decisions={key: value.model_copy(deep=True) for key, value in confirmed.field_decisions.items()},
             experiment_name=f"{confirmed.experiment_plan.experiment_name}_复现草案",
+            reproduction_of_run_id=run_id,
         )
         preview = build_plan_preview_v2(summary, request)
         registered = confirmed_plan_store.register_preview(preview, request, resolve_preview_constraints(summary, request))
@@ -141,11 +203,13 @@ class ExperimentHistoryService:
         if a.status.value != "COMPLETED" or b.status.value != "COMPLETED":
             raise ValueError("Only completed experiments can be compared.")
         design = self._design_comparison(a, b)
-        result = self._result_comparison(a, b)
+        comparability = self._comparability(a, b)
+        result = self._result_comparison(a, b, comparability)
         return ExperimentComparisonResponse(
             experiment_a=self._item(a), experiment_b=self._item(b),
             design_comparison=design, result_comparison=result,
             insights=self._insights(design, result),
+            comparability=comparability,
         )
 
     def _item(self, record: RunRecord) -> ExperimentHistoryItem:
@@ -211,13 +275,13 @@ class ExperimentHistoryService:
             changed=va != vb, source="Confirmed Plan" if a.confirmed_plan_snapshot or b.confirmed_plan_snapshot else "Run Record",
         ) for field, label, va, vb in values]
 
-    def _result_comparison(self, a: RunRecord, b: RunRecord) -> ExperimentResultComparison:
+    def _result_comparison(self, a: RunRecord, b: RunRecord, assessment: Optional[ComparabilityAssessment] = None) -> ExperimentResultComparison:
         best_a = self._best(a)
         best_b = self._best(b)
         metric_a = best_a.metric if best_a else None
         metric_b = best_b.metric if best_b else None
-        same_dataset = bool(a.experiment_metadata and b.experiment_metadata and a.experiment_metadata.dataset_id == b.experiment_metadata.dataset_id)
-        comparable = bool(best_a and best_b and metric_a == metric_b and same_dataset)
+        assessment = assessment or self._comparability(a, b)
+        comparable = bool(best_a and best_b and assessment.status == "comparable")
         artifact_a = self.artifact_store.get_model_artifact(a.run_id, a.result.best_model) if a.result and a.result.best_model else None
         artifact_b = self.artifact_store.get_model_artifact(b.run_id, b.result.best_model) if b.result and b.result.best_model else None
         return ExperimentResultComparison(
@@ -236,6 +300,36 @@ class ExperimentHistoryService:
             warning_codes_a=[item.code for item in artifact_a.warnings] if artifact_a else [],
             warning_codes_b=[item.code for item in artifact_b.warnings] if artifact_b else [],
         )
+
+    def _comparability(self, a: RunRecord, b: RunRecord) -> ComparabilityAssessment:
+        ma, mb = a.experiment_metadata, b.experiment_metadata
+        pa, pb = a.experiment_plan_snapshot, b.experiment_plan_snapshot
+        ea, eb = a.reproducibility, b.reproducibility
+        checks = {
+            "task": bool(ma and mb and ma.task_type == mb.task_type),
+            "dataset_hash": bool(ea and eb and ea.dataset_sha256 and ea.dataset_sha256 == eb.dataset_sha256),
+            "target": bool(ma and mb and ma.target == mb.target),
+            "feature_schema": bool(pa and pb and pa.feature_columns == pb.feature_columns),
+            "metric": bool(ma and mb and ma.metric == mb.metric),
+            "metric_direction": bool(ma and mb and self._metric_direction(ma.metric) == self._metric_direction(mb.metric)),
+            "validation": bool(ma and mb and ma.validation == mb.validation),
+            "split": bool(ea and eb and ea.split_fingerprint and ea.split_fingerprint == eb.split_fingerprint),
+            "evaluation": bool(a.result and b.result and a.result.best_model and b.result.best_model and self.artifact_store.get_model_artifact(a.run_id, a.result.best_model) and self.artifact_store.get_model_artifact(b.run_id, b.result.best_model)),
+        }
+        missing_evidence = any(value is None for value in (ea, eb, pa, pb)) or not ea or not eb or not ea.dataset_sha256 or not eb.dataset_sha256 or not ea.split_fingerprint or not eb.split_fingerprint
+        reasons = [label for key, label in {
+            "task": "任务类型不同或缺失", "dataset_hash": "数据内容指纹不同或缺失", "target": "目标变量不同或缺失",
+            "feature_schema": "特征及顺序不同或缺失", "metric": "评价指标不同或缺失", "metric_direction": "指标方向不同或缺失",
+            "validation": "验证策略不同或缺失", "split": "数据划分指纹不同或缺失", "evaluation": "扩展评估证据不可用",
+        }.items() if not checks[key]]
+        status = "comparable" if all(checks.values()) else "evidence_insufficient" if missing_evidence else "not_comparable"
+        return ComparabilityAssessment(run_a=a.run_id, run_b=b.run_id, status=status, checks=checks, reasons=reasons)
+
+    @staticmethod
+    def _metric_direction(metric: Optional[str]) -> Optional[str]:
+        if not metric:
+            return None
+        return "minimize" if metric.casefold() in {"rmse", "mae", "mse", "log_loss", "logloss"} else "maximize"
 
     @staticmethod
     def _best(record):

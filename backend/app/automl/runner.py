@@ -1,5 +1,6 @@
 import time
 import pickle
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -58,13 +59,20 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
     logs.append("Deployment RAM measurement is unavailable in P1.6 and is not used as an execution constraint.")
 
     required_columns = [config.data.target, *config.data.features]
-    if config.validation.strategy == "group_k_fold" and config.validation.group_column:
+    group_validation = config.validation.strategy in {"group_k_fold", "leave_one_group_out"}
+    if group_validation and config.validation.group_column:
         required_columns.append(config.validation.group_column)
     missing_columns = [column for column in required_columns if column not in frame.columns]
     if missing_columns:
         raise ValueError(f"Dataset is missing configured columns: {missing_columns}")
 
-    X = frame[config.data.features]
+    feature_columns = list(config.data.features)
+    if group_validation and config.validation.group_column in feature_columns:
+        feature_columns.remove(config.validation.group_column)
+        logs.append(f"Excluded validation Group column from model features: {config.validation.group_column}")
+    if not feature_columns:
+        raise ValueError("分组字段不能作为模型特征；移除 Group 后没有可训练特征。")
+    X = frame[feature_columns]
     raw_y = frame[config.data.target]
     label_encoder: Optional[LabelEncoder] = None
     if config.task.type == "classification":
@@ -73,13 +81,29 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
         logs.append(f"Encoded classification target into {len(label_encoder.classes_)} stable classes")
     else:
         y = raw_y
-    groups = frame[config.validation.group_column] if config.validation.strategy == "group_k_fold" and config.validation.group_column else None
+    groups = frame[config.validation.group_column] if group_validation and config.validation.group_column else None
+    validation_warnings: list[str] = []
+    if config.validation.strategy == "leave_one_group_out":
+        _validate_leave_one_group_out(config, raw_y, groups, validation_warnings)
     build_splitter(config)
     preprocessor = _build_preprocessor(X)
     global_class_order = _stable_python_values(label_encoder.classes_) if label_encoder is not None else None
 
     ranking: list[ModelRankingItem] = []
     metrics: dict[str, dict] = {"_deployment_constraints": deployment_report}
+    if config.validation.strategy == "leave_one_group_out":
+        metrics["_validation"] = {
+            "strategy": "leave_one_group_out",
+            "display_name": "留一组交叉验证 / Leave-One-Group-Out",
+            "group_column": config.validation.group_column,
+            "fold_count": int(groups.nunique(dropna=False)) if groups is not None else 0,
+            "warnings": validation_warnings,
+        }
+        logs.append(
+            f"Leave-One-Group-Out validation: {metrics['_validation']['fold_count']} folds; "
+            "each group is used once as validation data"
+        )
+        logs.extend(validation_warnings)
     if label_encoder is not None:
         metrics["_label_mapping"] = {
             "encoded_to_original": {str(index): _python_value(label) for index, label in enumerate(label_encoder.classes_)}
@@ -94,6 +118,13 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
         if not model_config.enabled:
             logs.append(f"Skipped disabled model: {model_config.id}")
             continue
+        if model_config.trial_quota == 0:
+            logs.append(f"Skipped model with zero trial quota: {model_config.id}")
+            metrics[model_config.id] = {
+                "trials": [], "allocated_trials": 0, "actual_trials": 0,
+                "trial_allocation_reason": "No trial budget was allocated to this model.",
+            }
+            continue
 
         logs.append(f"Started model: {model_config.id}")
         started_at = time.perf_counter()
@@ -102,6 +133,8 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
                 config, model_config.id, X, y, groups, preprocessor, logs, global_class_order, label_encoder
             )
             model_result = execution.model_result
+            model_result["validation_fold_count"] = int(groups.nunique(dropna=False)) if config.validation.strategy == "leave_one_group_out" and groups is not None else (config.validation.n_splits or 5)
+            model_result["model_training_fits"] = model_result["actual_trials"] * model_result["validation_fold_count"]
             model_result["flash_kb"] = execution.best_flash_kb
             fit_time_sec = time.perf_counter() - started_at
             metrics[model_config.id] = model_result
@@ -126,7 +159,6 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
                     f"Excluded model from ranking: {model_config.id}, actual Flash usage "
                     f"{execution.best_flash_kb} KB exceeds {config.resource_constraints.flash_limit_kb} KB"
                 )
-                continue
             ranking.append(
                 ModelRankingItem(
                     rank=0,
@@ -170,6 +202,27 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
     status = "completed" if ranked else "failed"
     logs.append(f"Best model: {best_model}")
 
+    # Delivery fitting happens after CV ranking and can never change that ranking.
+    if global_best_candidate is not None and global_best_candidate[0] == best_model:
+        try:
+            final_artifact = _fit_and_store_final_model(
+                config, Path(config_path), best_model, global_best_candidate[1],
+                X, y, preprocessor, label_encoder,
+            )
+            metrics["_final_model_artifact"] = final_artifact
+            deployment_report["final_bundle_flash"] = {
+                "model_id": best_model,
+                "actual_flash_kb": final_artifact["flash_kb"],
+                "measurement": "serialized_final_deployment_bundle",
+                "satisfied": not config.resource_constraints.flash_limit_enabled
+                    or config.resource_constraints.flash_limit_kb is None
+                    or final_artifact["flash_kb"] <= config.resource_constraints.flash_limit_kb,
+            }
+            logs.append(f"Final delivery model fitted: {best_model}")
+        except Exception as exc:
+            metrics["_final_model_artifact"] = {"status": "failed", "model_id": best_model, "error": str(exc)}
+            logs.append(f"Final delivery model unavailable: {exc}")
+
     result = ExperimentRunResult(
         status=status,
         experiment_id=config.experiment.name,
@@ -197,6 +250,38 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
     )
 
 
+def _fit_and_store_final_model(config, config_path, model_id, execution, X, y, preprocessor, label_encoder):
+    model = build_model(model_id, config.task.type, params=execution.model_result["best_params"], random_seed=config.experiment.random_seed)
+    pipeline = Pipeline(steps=[("preprocess", clone(preprocessor)), ("model", model)])
+    pipeline.fit(X, y)
+    bundle = {"pipeline": pipeline, "target_label_encoder": label_encoder}
+    payload = pickle.dumps(bundle)
+    run_dir = config_path.parent.parent
+    artifact_dir = run_dir / "model_artifacts" / model_id
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    model_path = artifact_dir / "model_bundle.pkl"
+    temp_model = model_path.with_suffix(".tmp")
+    temp_model.write_bytes(payload)
+    temp_model.replace(model_path)
+    sample = X.head(1)
+    encoded_prediction = pipeline.predict(sample)
+    prediction = label_encoder.inverse_transform(np.asarray(encoded_prediction, dtype=int)).tolist() if label_encoder is not None else [_python_value(item) for item in encoded_prediction]
+    schema = {
+        "schema_version": "1.0", "model_id": model_id,
+        "features": [{"name": column, "dtype": str(X[column].dtype), "required": True} for column in X.columns],
+        "target_name": config.data.target,
+        "label_mapping": {str(index): _python_value(label) for index, label in enumerate(label_encoder.classes_)} if label_encoder is not None else {},
+        "best_params": execution.model_result["best_params"],
+        "sample_input": json.loads(sample.to_json(orient="records")),
+        "sample_prediction": prediction,
+    }
+    schema_path = artifact_dir / "artifact_schema.json"
+    temp_schema = schema_path.with_suffix(".tmp")
+    temp_schema.write_text(json.dumps(schema, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp_schema.replace(schema_path)
+    return {"status": "available", "model_id": model_id, "path": str(model_path), "schema_path": str(schema_path), "flash_kb": max(1, (len(payload) + 1023) // 1024)}
+
+
 def _run_model_grid_search(
     config: ExperimentConfig,
     model_id: str,
@@ -222,7 +307,21 @@ def _run_model_grid_search_with_oof(
     global_class_order: Optional[list[Any]],
     label_encoder: Optional[LabelEncoder] = None,
 ) -> _ModelSearchExecution:
-    param_grid = iter_param_grid(model_id, config.task.type, config.search_space.budget)
+    model_config = next((item for item in config.models if item.id == model_id), None)
+    param_grid = iter_param_grid(
+        model_id,
+        config.task.type,
+        config.search_space.budget,
+        model_config.parameter_search_space if model_config else None,
+    )
+    allocated_trials = model_config.trial_quota if model_config else None
+    available_combinations = len(param_grid)
+    if allocated_trials is not None:
+        param_grid = param_grid[:allocated_trials]
+        logs.append(
+            f"Applied trial quota for {model_id}: allocated={allocated_trials}, "
+            f"available_combinations={available_combinations}, actual={len(param_grid)}"
+        )
     reverse = config.metric.direction == "maximize"
     best_score = None
     best_params: dict = {}
@@ -235,7 +334,10 @@ def _run_model_grid_search_with_oof(
     trials = []
 
     for trial_index, params in enumerate(param_grid, start=1):
-        model = build_model(model_id, config.task.type, params=params, random_seed=config.experiment.random_seed)
+        effective_params = dict(params)
+        if model_config and model_config.class_weight_policy:
+            effective_params["class_weight"] = model_config.class_weight_policy
+        model = build_model(model_id, config.task.type, params=effective_params, random_seed=config.experiment.random_seed)
         pipeline = Pipeline(
             steps=[
                 ("preprocess", preprocessor),
@@ -271,6 +373,25 @@ def _run_model_grid_search_with_oof(
                 trial_score_warnings.extend(score_extraction.warnings)
                 if score_extraction.source:
                     trial_score_sources.add(score_extraction.source)
+                if model_config and model_config.decision_threshold is not None:
+                    threshold_predictions = _apply_decision_threshold(
+                        score_extraction, model_config.decision_threshold,
+                        model_config.threshold_target_label, label_encoder,
+                    )
+                    if threshold_predictions is None:
+                        trial_score_warnings.append(EvaluationWarning(
+                            code="DECISION_THRESHOLD_NOT_APPLIED",
+                            message="Configured decision threshold could not be applied to this validation fold.",
+                            severity="critical",
+                        ))
+                    else:
+                        predictions = threshold_predictions
+                        score = _evaluate(config, y.iloc[test_index], predictions)
+                        fold_scores[-1] = score
+                        logs.append(
+                            f"Applied OOF-derived decision threshold for {model_id}: "
+                            f"target_label={model_config.threshold_target_label}, threshold={model_config.decision_threshold}"
+                        )
             try:
                 collector_true = y.iloc[test_index]
                 collector_predictions = predictions
@@ -313,6 +434,9 @@ def _run_model_grid_search_with_oof(
             "fold_scores": fold_scores,
             "mean": mean_score,
             "flash_kb": max(fold_flash_sizes_kb),
+            "class_weight_policy": model_config.class_weight_policy if model_config else None,
+            "decision_threshold": model_config.decision_threshold if model_config else None,
+            "threshold_target_label": model_config.threshold_target_label if model_config else None,
         }
         trials.append(trial)
         trial_oof = collector.finalize()
@@ -342,6 +466,10 @@ def _run_model_grid_search_with_oof(
             "best_fold_scores": best_fold_scores,
             "metric": config.metric.primary,
             "trials": trials,
+            "allocated_trials": allocated_trials,
+            "available_parameter_combinations": available_combinations,
+            "actual_trials": len(trials),
+            "trial_quota_limited_by_grid": allocated_trials is not None and available_combinations < allocated_trials,
         },
         best_trial_id=best_trial_id,
         best_oof=best_oof,
@@ -389,6 +517,27 @@ def _pipeline_classes(fitted_pipeline: Pipeline) -> Optional[list[Any]]:
     if classes is None and hasattr(fitted_pipeline, "named_steps"):
         classes = getattr(fitted_pipeline.named_steps.get("model"), "classes_", None)
     return _stable_python_values(classes) if classes is not None else None
+
+
+def _apply_decision_threshold(score, threshold, target_label, label_encoder=None):
+    if score.values is None or not score.class_order or len(score.class_order) != 2 or target_label is None:
+        return None
+    target_class = None
+    if label_encoder is not None:
+        target_class = next((index for index, value in enumerate(label_encoder.classes_) if str(value) == str(target_label)), None)
+    else:
+        target_class = next((value for value in score.class_order if str(value) == str(target_label)), None)
+    if target_class not in score.class_order:
+        return None
+    other_class = next(value for value in score.class_order if value != target_class)
+    values = np.asarray(score.values)
+    if values.ndim == 2:
+        target_scores = values[:, score.class_order.index(target_class)]
+    elif values.ndim == 1:
+        target_scores = values if target_class == score.class_order[1] else -values
+    else:
+        return None
+    return np.where(target_scores >= threshold, target_class, other_class)
 
 
 def _build_artifact_safely(
@@ -503,6 +652,35 @@ def _evaluate(config: ExperimentConfig, y_true, y_pred) -> float:
     if config.task.type == "classification":
         return evaluate_classification(y_true, y_pred, config.metric.primary)
     return evaluate_regression(y_true, y_pred, config.metric.primary)
+
+
+def _validate_leave_one_group_out(
+    config: ExperimentConfig,
+    target: pd.Series,
+    groups: Optional[pd.Series],
+    warnings: list[str],
+) -> None:
+    if groups is None:
+        raise ValueError("Leave-One-Group-Out 需要选择 Group / Subject 字段。")
+    unique_groups = list(pd.unique(groups))
+    if len(unique_groups) < 2:
+        raise ValueError("Leave-One-Group-Out 至少需要 2 个不同 Group。")
+    if len(unique_groups) > 30:
+        warnings.append(f"Leave-One-Group-Out 将产生 {len(unique_groups)} 个 Fold，训练成本较高。")
+    if config.task.type != "classification":
+        return
+    invalid_training_folds = []
+    single_class_validation_folds = []
+    for group in unique_groups:
+        held_out = groups.eq(group) if not pd.isna(group) else groups.isna()
+        if target.loc[~held_out].nunique(dropna=False) < 2:
+            invalid_training_folds.append(group)
+        if target.loc[held_out].nunique(dropna=False) < 2:
+            single_class_validation_folds.append(group)
+    if invalid_training_folds:
+        raise ValueError("部分 Leave-One-Group-Out 训练折类别不足，无法训练分类模型。")
+    if single_class_validation_folds:
+        warnings.append("部分验证折只包含单一类别，AUC / PR 等指标可能不可用。")
 
 
 def _build_deployment_report(config: ExperimentConfig) -> dict:

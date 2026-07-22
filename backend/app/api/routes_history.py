@@ -2,14 +2,38 @@ from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
 
 from app.evaluation.store import default_evaluation_artifact_store
-from app.history.schemas import ExperimentComparisonResponse, ExperimentHistoryDetail, ExperimentHistoryResponse, ReproducibilityManifest, HistoricalDraftResponse
+from app.history.schemas import ExperimentComparisonResponse, ExperimentHistoryDetail, ExperimentHistoryResponse, ReproducibilityManifest, HistoricalDraftResponse, ReproductionComparisonResponse, ReproductionPreflightResponse
+from app.delivery.lineage import LineageService
+from app.delivery.schemas import LineageGraph
 from app.history.service import ExperimentHistoryService
 from app.run.store import default_run_store
 from app.optimization.schemas import OptimizationInsight
 from app.optimization.service import OptimizationAdvisorService
+from app.delivery.export_service import default_model_export_service
 
 
 router = APIRouter()
+
+
+@router.get("/navigation-summary")
+def navigation_summary():
+    runs = default_run_store.list_runs()
+    exports = default_model_export_service.list_all()
+    statuses = {"running": 0, "completed": 0, "failed": 0, "agent": 0}
+    for run in runs:
+        value = run.status.value.lower() if hasattr(run.status, "value") else str(run.status).lower()
+        if value in {"queued", "running"}:
+            statuses["running"] += 1
+        elif value in statuses:
+            statuses[value] += 1
+        if run.control_mode == "ai_auto":
+            statuses["agent"] += 1
+    return {
+        "total": len(runs), **statuses,
+        "model_packages": len(exports),
+        "reproductions": sum(1 for run in runs if run.reproduction_of_run_id),
+        "deployment_validations": sum(1 for item in exports if item.deployment_validation_path),
+    }
 
 
 def _service() -> ExperimentHistoryService:
@@ -58,6 +82,33 @@ def create_draft_from_history(run_id: str) -> HistoricalDraftResponse:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=409, detail="历史数据集不可用，无法创建可编辑草案。") from exc
+    if response is None:
+        raise HTTPException(status_code=404, detail="实验记录不存在。")
+    return response
+
+
+@router.post("/{run_id}/reproduction-preflight", response_model=ReproductionPreflightResponse)
+def reproduction_preflight(run_id: str):
+    response = _service().reproduction_preflight(run_id)
+    if response is None:
+        raise HTTPException(status_code=404, detail="实验记录不存在。")
+    return response
+
+
+@router.get("/{run_id}/lineage", response_model=LineageGraph)
+def get_lineage(run_id: str):
+    response = LineageService(default_run_store).graph(run_id)
+    if response is None:
+        raise HTTPException(status_code=404, detail="实验记录不存在。")
+    return response
+
+
+@router.get("/{run_id}/reproduction-comparison", response_model=ReproductionComparisonResponse)
+def reproduction_comparison(run_id: str, candidate_run_id: str = Query(...)):
+    try:
+        response = _service().reproduction_comparison(run_id, candidate_run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if response is None:
         raise HTTPException(status_code=404, detail="实验记录不存在。")
     return response

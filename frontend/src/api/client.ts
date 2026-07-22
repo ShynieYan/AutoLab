@@ -7,11 +7,11 @@ import type {
   CompileFeedback,
   ExperimentSummaryResponse,
   EvaluationArtifactResponse,
-  FullDatasetPreview,
-  SettingsPreview
+  FullDatasetPreview
 } from "../types/p0";
 import type { ExperimentComparisonResponse, ExperimentHistoryDetail, ExperimentHistoryResponse, OptimizationInsight } from "../types/p0";
 import type { AgentDryRunResponse, AgentSession, AgentSessionDetail } from "../types/p0";
+import type { WorkspaceCleanupPlan, WorkspaceCleanupResult, WorkspaceInventory } from "../types/p0";
 import type { AIReview, ConfirmedSetupPlan, ModelCapability, PlanPreviewV2, PlanPreviewV2Request, PlanStateResponse } from "../types/setupV2";
 
 const jsonHeaders = {
@@ -28,8 +28,12 @@ async function parseJson<T>(response: Response): Promise<T> {
       const detail = body.detail ?? body.message ?? body.error;
       if (typeof detail === "string") {
         message = `${message} - ${detail}`;
+      } else if (detail && typeof detail === "object" && !Array.isArray(detail) && "message" in detail && typeof (detail as { message?: unknown }).message === "string") {
+        const structured = detail as { code?: unknown; message: string };
+        const code = typeof structured.code === "string" ? `[${structured.code}] ` : "";
+        message = `${message} - ${code}${structured.message}`;
       } else if (Array.isArray(detail) || (detail && typeof detail === "object")) {
-        message = `${message} - ${JSON.stringify(detail)}`;
+        message = `${message} - 请求内容未通过后端校验。`;
       }
     } catch {
       // Keep the status-only error if the response is not JSON.
@@ -282,6 +286,9 @@ export async function getExperimentHistory(params: { query?: string; status?: st
   const suffix = query.size ? `?${query.toString()}` : "";
   return parseJson<ExperimentHistoryResponse>(await fetch(`/api/experiments${suffix}`));
 }
+export async function getExperimentNavigationSummary(): Promise<import("../types/p0").ExperimentNavigationSummary> {
+  return parseJson(await fetch("/api/experiments/navigation-summary"));
+}
 
 export async function getExperimentHistoryDetail(runId: string): Promise<ExperimentHistoryDetail> {
   return parseJson<ExperimentHistoryDetail>(await fetch(`/api/experiments/${encodeURIComponent(runId)}`));
@@ -298,6 +305,12 @@ export async function getReproducibilityManifest(runId: string): Promise<import(
 
 export async function createDraftFromHistory(runId: string): Promise<{ source_run_id: string; source_plan_id: string; dataset: import("../types/p0").DatasetSummary; review: import("../types/setupV2").AIReview; preview: import("../types/setupV2").PlanPreviewV2 }> {
   return parseJson(await fetch(`/api/experiments/${encodeURIComponent(runId)}/create-draft`, { method: "POST" }));
+}
+export async function getReproductionPreflight(runId: string): Promise<import("../types/p0").ReproductionPreflight> {
+  return parseJson(await fetch(`/api/experiments/${encodeURIComponent(runId)}/reproduction-preflight`, { method: "POST" }));
+}
+export async function getRunLineage(runId: string): Promise<import("../types/p0").LineageGraph> {
+  return parseJson(await fetch(`/api/experiments/${encodeURIComponent(runId)}/lineage`));
 }
 
 export async function getOptimizationInsights(runId: string): Promise<OptimizationInsight[]> {
@@ -325,6 +338,10 @@ export async function runAgentRound(sessionId: string): Promise<AgentSessionDeta
 }
 export async function getAgentSession(sessionId: string): Promise<AgentSessionDetail> {
   return parseJson<AgentSessionDetail>(await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}`));
+}
+export async function getAgentSessions(confirmedPlanId: string): Promise<AgentSession[]> {
+  const query = new URLSearchParams({ confirmed_plan_id: confirmedPlanId });
+  return parseJson<AgentSession[]>(await fetch(`/api/agent/sessions?${query.toString()}`));
 }
 export async function pauseAgentSession(sessionId: string): Promise<AgentSession> { return parseJson<AgentSession>(await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}/pause`, { method: "POST" })); }
 export async function resumeAgentSession(sessionId: string): Promise<AgentSession> { return parseJson<AgentSession>(await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}/resume`, { method: "POST" })); }
@@ -372,16 +389,45 @@ function normalizeRunStatus(status: RunApiStatus): ExperimentRunStatus["status"]
   return status.toLowerCase() as ExperimentRunStatus["status"];
 }
 
-export async function getSettings(): Promise<SettingsPreview> {
-  return parseJson<SettingsPreview>(await fetch("/api/settings"));
+export async function getWorkspaceInventory(): Promise<WorkspaceInventory> {
+  return parseJson<WorkspaceInventory>(await fetch("/api/workspace/inventory"));
 }
-
-export async function testConnection(settings: SettingsPreview): Promise<{ status: string; message: string }> {
-  return parseJson<{ status: string; message: string }>(
-    await fetch("/api/settings/test-connection", {
-      method: "POST",
-      headers: jsonHeaders,
-      body: JSON.stringify(settings)
-    })
-  );
+export async function previewWorkspaceCleanup(olderThanDays = 30): Promise<WorkspaceCleanupPlan> {
+  return parseJson<WorkspaceCleanupPlan>(await fetch("/api/workspace/cleanup/preview", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ categories: ["temporary", "uploads", "exports"], older_than_days: olderThanDays }) }));
 }
+export async function executeWorkspaceCleanup(cleanupId: string): Promise<WorkspaceCleanupResult> {
+  return parseJson<WorkspaceCleanupResult>(await fetch("/api/workspace/cleanup/execute", { method: "POST", headers: jsonHeaders, body: JSON.stringify({ cleanup_id: cleanupId }) }));
+}
+export async function createModelExport(runId: string, modelId: string): Promise<import("../types/p0").ModelExportRecord> {
+  return parseJson(await fetch(`/api/runs/${encodeURIComponent(runId)}/models/${encodeURIComponent(modelId)}/exports`, { method: "POST" }));
+}
+export async function getRunModelExports(runId: string): Promise<import("../types/p0").ModelExportRecord[]> {
+  return parseJson(await fetch(`/api/runs/${encodeURIComponent(runId)}/exports`));
+}
+export async function getModelPackageManifest(exportId: string): Promise<import("../types/p0").ModelPackageManifest> {
+  return parseJson(await fetch(`/api/exports/${encodeURIComponent(exportId)}/manifest`));
+}
+export async function getDeploymentValidation(exportId: string): Promise<import("../types/p0").DeploymentValidationArtifact> {
+  return parseJson(await fetch(`/api/exports/${encodeURIComponent(exportId)}/deployment-validation`));
+}
+export async function getExperimentIntelligence(runId: string): Promise<import("../types/p0").ExperimentIntelligenceReport> {
+  return parseJson(await fetch(`/api/runs/${encodeURIComponent(runId)}/intelligence`));
+}
+export async function createDeploymentValidation(exportId: string): Promise<import("../types/p0").DeploymentValidationArtifact> {
+  return parseJson(await fetch(`/api/exports/${encodeURIComponent(exportId)}/deployment-validation`, { method: "POST" }));
+}
+export async function generateExperimentIntelligence(runId: string, baselineRunId?: string): Promise<import("../types/p0").ExperimentIntelligenceReport> {
+  const query = baselineRunId ? `?baseline_run_id=${encodeURIComponent(baselineRunId)}` : "";
+  return parseJson(await fetch(`/api/runs/${encodeURIComponent(runId)}/intelligence${query}`, { method: "POST" }));
+}
+export async function getLLMSettings(): Promise<import("../types/p0").LLMSettings> { return parseJson(await fetch("/api/settings/llm")); }
+export async function saveLLMSettings(value: { provider_type: string; base_url: string; model: string; api_key?: string; timeout_seconds: number; enabled: boolean; privacy_mode: boolean }): Promise<import("../types/p0").LLMSettings> { return parseJson(await fetch("/api/settings/llm", { method: "POST", headers: jsonHeaders, body: JSON.stringify(value) })); }
+export async function testLLMConnection(): Promise<import("../types/p0").LLMSettings> { return parseJson(await fetch("/api/settings/llm/test-connection", { method: "POST" })); }
+export async function createAlgorithmReport(runId: string, format: "html" | "markdown" | "json", includeLlmDraft = false): Promise<import("../types/p0").AlgorithmReportManifest> { return parseJson(await fetch(`/api/runs/${encodeURIComponent(runId)}/reports`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ format, include_llm_draft: includeLlmDraft, language: "zh-CN" }) })); }
+export async function getRunAlgorithmReports(runId: string): Promise<import("../types/p0").AlgorithmReportManifest[]> { return parseJson(await fetch(`/api/runs/${encodeURIComponent(runId)}/reports`)); }
+export async function createDeploymentCodePreview(exportId: string, target: "python" | "c-interface" | "both"): Promise<import("../types/p0").DeploymentCodePreview> { return parseJson(await fetch(`/api/exports/${encodeURIComponent(exportId)}/code-preview`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ target, include_notes: true }) })); }
+export async function getDeploymentCodePreviews(exportId: string): Promise<import("../types/p0").DeploymentCodePreview[]> { return parseJson(await fetch(`/api/exports/${encodeURIComponent(exportId)}/code-previews`)); }
+export async function getExperimentSuggestions(runId: string): Promise<import("../types/p0").ExperimentSuggestion[]> { return parseJson(await fetch(`/api/experiments/${encodeURIComponent(runId)}/suggestions`)); }
+export async function generateExperimentSuggestion(runId: string, mode: "rule" | "llm", experimentGoal: string): Promise<import("../types/p0").ExperimentSuggestion> { return parseJson(await fetch(`/api/experiments/${encodeURIComponent(runId)}/suggestions`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ mode, experiment_goal: experimentGoal || null }) })); }
+export async function abandonExperimentSuggestion(suggestionId: string): Promise<import("../types/p0").ExperimentSuggestion> { return parseJson(await fetch(`/api/experiments/suggestions/${encodeURIComponent(suggestionId)}/abandon`, { method: "POST" })); }
+export async function createAdvisorCandidateDraft(suggestionId: string, selectedChangeIds: string[]): Promise<import("../types/p0").AdvisorCandidateDraft> { return parseJson(await fetch(`/api/experiments/suggestions/${encodeURIComponent(suggestionId)}/candidate-draft`, { method: "POST", headers: jsonHeaders, body: JSON.stringify({ selected_change_ids: selectedChangeIds, overrides: {} }) })); }
