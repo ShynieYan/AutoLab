@@ -15,5 +15,8 @@ def test_list_for_run_restores_persisted_packages(tmp_path):
     )
     service._save(value)
 
-    assert service.list_for_run("run-1") == [value]
+    restored = service.list_for_run("run-1")
+    assert len(restored) == 1
+    assert restored[0].status == "missing"
+    assert restored[0].error == "模型交付包文件已不存在，请重新生成模型交付包。"
     assert service.list_for_run("run-other") == []

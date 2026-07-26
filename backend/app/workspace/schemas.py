@@ -36,6 +36,7 @@ class WorkspaceCleanupCandidate(WorkspaceModel):
     size_bytes: int
     protected: bool
     reason: str
+    referenced_by: list[str] = Field(default_factory=list)
 
 
 class WorkspaceCleanupPlan(WorkspaceModel):
@@ -56,4 +57,3 @@ class WorkspaceCleanupResult(WorkspaceModel):
     deleted_file_count: int
     deleted_size_bytes: int
     skipped_file_count: int
-

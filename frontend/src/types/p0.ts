@@ -883,14 +883,19 @@ export type WorkspaceCleanupResult = {
 export type ModelExportRecord = {
   schema_version: string;
   export_id: string;
+  package_id: string | null;
   run_id: string;
   model_id: string;
   status: string;
-  package_path: string;
-  manifest_path: string;
-  deployment_validation_path: string | null;
+  package_type: string;
+  file_name: string;
+  file_size_kb: number;
+  checksum: string;
+  manifest_summary: string;
+  evidence_level: string;
   created_at: string;
   error: string | null;
+  error_message: string | null;
 };
 export type ModelPackageManifest = {
   schema_version: "1.0";
@@ -900,12 +905,20 @@ export type ModelPackageManifest = {
   source_plan_id: string | null;
   source_dataset_sha256: string | null;
   model_id: string;
+  model_name: string | null;
   model_format: "python_pickle";
   features: Array<{ name: string; dtype: string; required: boolean }>;
   target_name: string;
   label_mapping: Record<string, unknown>;
   best_params: Record<string, unknown>;
   metric_summary: Record<string, number | null>;
+  metric: string | null;
+  score: number | null;
+  preprocessing_summary: Record<string, unknown>;
+  validation_strategy: string | null;
+  model_file_checksum: string | null;
+  package_checksum: string | null;
+  generator_version: string;
   runtime_environment: Record<string, string>;
   files: Array<{ path: string; size_bytes: number; sha256: string }>;
   load_validation_status: "pending" | "passed" | "failed";

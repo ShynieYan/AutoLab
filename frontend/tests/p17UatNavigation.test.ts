@@ -12,8 +12,8 @@ test("历史列表使用单一状态化入口并进入四 Tab 结果页", () => 
   assert.doesNotMatch(history, />查看详情<\/button>/);
   assert.match(history, /historyActionLabel\(item\.status\)/);
   assert.match(app, /getRunStatus\(runId\)/);
-  assert.match(app, /navigate\("results"\)/);
-  assert.match(app, /initialTab=\{resultInitialTab\}/);
+  assert.match(app, /openResultLocation\(runId,/);
+  assert.match(app, /initialTab=\{resultLocation\?\.tab\}/);
   assert.match(results, /setActiveTab\(initialTab\)/);
   assert.match(sidebar, /openExperiment\(item\.run_id, "results"\)/);
   assert.match(sidebar, /openExperiment\(item\.run_id, "audit"\)/);

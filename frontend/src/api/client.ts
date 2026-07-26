@@ -407,6 +407,18 @@ export async function getRunModelExports(runId: string): Promise<import("../type
 export async function getModelPackageManifest(exportId: string): Promise<import("../types/p0").ModelPackageManifest> {
   return parseJson(await fetch(`/api/exports/${encodeURIComponent(exportId)}/manifest`));
 }
+export async function downloadModelPackage(runId: string, exportId: string, fileName: string): Promise<void> {
+  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/delivery/model-packages/${encodeURIComponent(exportId)}/download`);
+  if (!response.ok) {
+    let message = `模型交付包下载失败（HTTP ${response.status}）`;
+    try { const value = await response.json() as { detail?: string }; if (value.detail) message = value.detail; } catch { /* keep fallback */ }
+    throw new Error(message);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const anchor = document.createElement("a");
+  anchor.href = url; anchor.download = fileName || `autolab-model-package-${runId}.zip`;
+  document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);
+}
 export async function getDeploymentValidation(exportId: string): Promise<import("../types/p0").DeploymentValidationArtifact> {
   return parseJson(await fetch(`/api/exports/${encodeURIComponent(exportId)}/deployment-validation`));
 }

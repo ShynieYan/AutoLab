@@ -1,5 +1,6 @@
 import json
 import pickle
+import re
 import shutil
 import sys
 import time
@@ -28,14 +29,22 @@ from app.run.store import PersistentRunStore, default_run_store
 class ModelExportRecord(BaseModel):
     schema_version: str = "1.0"
     export_id: str
+    package_id: Optional[str] = None
     run_id: str
     model_id: str
     status: str
+    package_type: str = "zip"
+    file_name: str = ""
+    file_size_kb: float = 0
+    checksum: str = ""
+    manifest_summary: str = ""
+    evidence_level: str = "measured"
     package_path: str
     manifest_path: str
     deployment_validation_path: Optional[str] = None
     created_at: datetime
     error: Optional[str] = None
+    error_message: Optional[str] = None
 
 
 class ModelExportService:
@@ -69,22 +78,39 @@ class ModelExportService:
             (temp_dir / "README.md").write_text(self._readme(run_id, model_id), "utf-8")
             (temp_dir / "validate_model.py").write_text(self._validator_script(), "utf-8")
             valid = self._validate_directory(temp_dir)
+            metric = record.result.ranking[0].metric
+            score = record.result.ranking[0].score
+            files = self._file_inventory(temp_dir)
+            model_checksum = self._sha(temp_dir / "model_bundle.pkl")
+            package_checksum = self._inventory_checksum(files)
             manifest = ModelPackageManifest(
                 package_id=export_id, created_at=datetime.now(timezone.utc),
                 source_run_id=run_id, source_plan_id=record.plan_id,
                 source_dataset_sha256=record.reproducibility.dataset_sha256 if record.reproducibility else None,
-                model_id=model_id,
+                model_id=model_id, model_name=model_id,
                 features=[FeatureSchemaItem.model_validate(item) for item in schema["features"]],
                 target_name=schema["target_name"], label_mapping=schema.get("label_mapping", {}),
                 best_params=schema.get("best_params", {}),
-                metric_summary={record.result.ranking[0].metric: record.result.ranking[0].score},
-                runtime_environment=runtime_environment(), files=self._file_inventory(temp_dir),
+                metric_summary={metric: score}, metric=metric, score=score,
+                preprocessing_summary={"artifact": "serialized fitted pipeline", "feature_count": len(schema["features"])},
+                validation_strategy=str(record.experiment_metadata.validation if record.experiment_metadata else "not_recorded"),
+                model_file_checksum=model_checksum, package_checksum=package_checksum,
+                runtime_environment=runtime_environment(), files=files,
                 load_validation_status="passed" if valid else "failed",
                 limitations=["Python pickle packages must only be loaded from this trusted local AutoLab workspace.", "Target-device behavior has not been measured."],
             )
             (temp_dir / "manifest.json").write_text(manifest.model_dump_json(indent=2), "utf-8")
             temp_dir.replace(final_dir)
-            value = ModelExportRecord(export_id=export_id, run_id=run_id, model_id=model_id, status="completed", package_path=str(final_dir), manifest_path=str(final_dir / "manifest.json"), created_at=datetime.now(timezone.utc))
+            package_files = self._file_inventory(final_dir)
+            value = ModelExportRecord(
+                export_id=export_id, package_id=export_id, run_id=run_id, model_id=model_id, status="created",
+                file_name=self._download_name(run_id),
+                file_size_kb=round(sum(item.size_bytes for item in package_files) / 1024, 2),
+                checksum=package_checksum,
+                manifest_summary=f"{len(schema['features'])} features; load validation={'passed' if valid else 'failed'}",
+                package_path=str(final_dir), manifest_path=str(final_dir / "manifest.json"),
+                created_at=datetime.now(timezone.utc),
+            )
             self._save(value)
             self._record_lineage(value)
             return value
@@ -94,11 +120,15 @@ class ModelExportService:
             raise
 
     def get(self, export_id: str) -> Optional[ModelExportRecord]:
-        path = self.root / export_id / "export_record.json"
+        if not re.fullmatch(r"export_[A-Za-z0-9_-]+", export_id):
+            return None
+        path = self.root / "_records" / f"{export_id}.json"
+        if not path.is_file():
+            path = self.root / export_id / "export_record.json"
         if not path.is_file():
             return None
         try:
-            return ModelExportRecord.model_validate_json(path.read_text("utf-8"))
+            return self._with_health(ModelExportRecord.model_validate_json(path.read_text("utf-8")))
         except (OSError, ValueError):
             return None
 
@@ -107,9 +137,10 @@ class ModelExportService:
         if not self.root.exists():
             return []
         values = []
-        for path in self.root.glob("export_*/export_record.json"):
+        paths = list((self.root / "_records").glob("export_*.json")) if (self.root / "_records").exists() else list(self.root.glob("export_*/export_record.json"))
+        for path in paths:
             try:
-                value = ModelExportRecord.model_validate_json(path.read_text("utf-8"))
+                value = self._with_health(ModelExportRecord.model_validate_json(path.read_text("utf-8")))
             except (OSError, ValueError):
                 continue
             if value.run_id == run_id:
@@ -120,9 +151,10 @@ class ModelExportService:
         if not self.root.exists():
             return []
         values = []
-        for path in self.root.glob("export_*/export_record.json"):
+        paths = list((self.root / "_records").glob("export_*.json")) if (self.root / "_records").exists() else list(self.root.glob("export_*/export_record.json"))
+        for path in paths:
             try:
-                values.append(ModelExportRecord.model_validate_json(path.read_text("utf-8")))
+                values.append(self._with_health(ModelExportRecord.model_validate_json(path.read_text("utf-8"))))
             except (OSError, ValueError):
                 continue
         return sorted(values, key=lambda item: item.created_at, reverse=True)
@@ -131,7 +163,24 @@ class ModelExportService:
         record = self.get(export_id)
         if record is None:
             return None
-        return ModelPackageManifest.model_validate_json(Path(record.manifest_path).read_text("utf-8"))
+        path = Path(record.manifest_path)
+        return ModelPackageManifest.model_validate_json(path.read_text("utf-8")) if path.is_file() else None
+
+    def download_files(self, run_id: str, export_id: str) -> tuple[ModelExportRecord, list[Path]]:
+        record = self.get(export_id)
+        if record is None:
+            raise KeyError("模型交付包不存在。")
+        if record.run_id != run_id:
+            raise PermissionError("模型交付包不属于该 Run。")
+        if record.status == "missing":
+            raise FileNotFoundError("模型交付包文件已不存在，请重新生成模型交付包。")
+        if record.status == "invalid":
+            raise ValueError("模型交付包校验失败，请重新生成模型交付包。")
+        package = Path(record.package_path).resolve()
+        root = self.root.resolve()
+        if root not in package.parents or not package.is_dir():
+            raise FileNotFoundError("模型交付包文件已不存在，请重新生成模型交付包。")
+        return record, [path for path in package.iterdir() if path.is_file() and path.name != "export_record.json"]
 
     def validate(self, export_id: str) -> bool:
         record = self.get(export_id)
@@ -199,6 +248,32 @@ class ModelExportService:
         temp = path.with_suffix(".tmp")
         temp.write_text(value.model_dump_json(indent=2), "utf-8")
         temp.replace(path)
+        records = self.root / "_records"
+        records.mkdir(parents=True, exist_ok=True)
+        registry_path = records / f"{value.export_id}.json"
+        registry_temp = registry_path.with_suffix(".tmp")
+        registry_temp.write_text(value.model_dump_json(indent=2), "utf-8")
+        registry_temp.replace(registry_path)
+
+    def _with_health(self, value: ModelExportRecord) -> ModelExportRecord:
+        package, manifest = Path(value.package_path), Path(value.manifest_path)
+        if not package.is_dir() or not manifest.is_file():
+            message = "模型交付包文件已不存在，请重新生成模型交付包。"
+            return value.model_copy(update={"package_id": value.package_id or value.export_id, "status": "missing", "error": message, "error_message": message})
+        try:
+            parsed = ModelPackageManifest.model_validate_json(manifest.read_text("utf-8"))
+            if parsed.load_validation_status != "passed":
+                message = "模型交付包校验失败，请重新生成模型交付包。"
+                return value.model_copy(update={"package_id": value.package_id or value.export_id, "status": "invalid", "error": message, "error_message": message})
+            for item in parsed.files:
+                file_path = package / item.path
+                if not file_path.is_file() or self._sha(file_path) != item.sha256:
+                    message = "模型交付包校验失败，请重新生成模型交付包。"
+                    return value.model_copy(update={"package_id": value.package_id or value.export_id, "status": "invalid", "error": message, "error_message": message})
+        except (OSError, ValueError):
+            message = "模型交付包 Manifest 无效，请重新生成模型交付包。"
+            return value.model_copy(update={"package_id": value.package_id or value.export_id, "status": "invalid", "error": message, "error_message": message})
+        return value.model_copy(update={"package_id": value.package_id or value.export_id, "status": "created", "error": None, "error_message": None})
 
     def _record_lineage(self, value):
         self.lineage._edge(EntityReference(entity_type="run", entity_id=value.run_id), EntityReference(entity_type="export", entity_id=value.export_id), "exported_as", "Model Package Manifest")
@@ -225,6 +300,16 @@ class ModelExportService:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
         return digest.hexdigest()
+
+    @staticmethod
+    def _inventory_checksum(files: list[ModelPackageFile]) -> str:
+        value = "\n".join(f"{item.path}:{item.size_bytes}:{item.sha256}" for item in files)
+        return sha256(value.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _download_name(run_id: str) -> str:
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "-", run_id).strip(".-")[:80] or "run"
+        return f"autolab-model-package-{safe}.zip"
 
     @staticmethod
     def _readme(run_id, model_id):

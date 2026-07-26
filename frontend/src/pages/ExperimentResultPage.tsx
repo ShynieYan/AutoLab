@@ -2,7 +2,7 @@ import { AlertTriangle, CheckCircle2, FileText, RefreshCcw, Trophy } from "lucid
 import { useEffect, useState } from "react";
 
 import type { PageKey } from "../app/App";
-import { createAlgorithmReport, createDeploymentCodePreview, createDeploymentValidation, createModelExport, generateExperimentIntelligence, getAgentSession, getDeploymentCodePreviews, getDeploymentValidation, getModelPackageManifest, getOptimizationInsights, getReproducibilityManifest, getRunAlgorithmReports, getRunModelExports, getRunResult, getRunSummary } from "../api/client";
+import { createAlgorithmReport, createDeploymentCodePreview, createDeploymentValidation, createModelExport, downloadModelPackage, generateExperimentIntelligence, getAgentSession, getDeploymentCodePreviews, getDeploymentValidation, getModelPackageManifest, getOptimizationInsights, getReproducibilityManifest, getRunAlgorithmReports, getRunModelExports, getRunResult, getRunSummary } from "../api/client";
 import { StepPills } from "../components/StepPills";
 import { FeedbackState } from "../components/feedback/FeedbackState";
 import { metricLabel, modelLabel, searchBudgetLabel, validationLabel } from "../components/presentation/displayLabels";
@@ -18,11 +18,23 @@ import { useWorkflow } from "../stores/useWorkflow";
 import { workflowStore } from "../stores/workflowStore";
 import type { AgentSessionDetail, AlgorithmReportManifest, AnalysisReport, CompileFeedback, DeploymentCodePreview, DeploymentValidationArtifact, ExperimentIntelligenceReport, ExperimentRunResult, ModelExportRecord, ModelPackageManifest, OptimizationInsight, ReproducibilityManifest, ResultPresentationContext } from "../types/p0";
 
-type Props = { navigate: (page: PageKey) => void; initialTab?: ResultTab };
+type Props = {
+  navigate: (page: PageKey) => void;
+  initialTab?: ResultTab;
+  restoring?: boolean;
+  restoreError?: string | null;
+  onTabChange?: (tab: ResultTab) => void;
+};
 
 const missingLabel = "历史实验未保存该信息";
 
-export function ExperimentResultPage({ navigate, initialTab = "实验结论" }: Props) {
+export function ExperimentResultPage({
+  navigate,
+  initialTab = "实验结论",
+  restoring = false,
+  restoreError = null,
+  onTabChange
+}: Props) {
   const {
     runStatus, result, summary, experimentSource,
     evaluationArtifactsByModel, evaluationArtifactLoadingByModel, evaluationArtifactErrorByModel
@@ -47,11 +59,13 @@ export function ExperimentResultPage({ navigate, initialTab = "实验结论" }: 
     setLoading(true); setError(null);
     void getRunSummary(runStatus.run_id)
       .then(workflowStore.setSummary)
-      .catch(async (reason) => {
-        if (reason instanceof Error && reason.message.includes("404")) {
+      .catch(async () => {
+        try {
           workflowStore.setResult(await getRunResult(runStatus.run_id!));
-          setError("该历史实验没有聚合摘要，已安全降级为基础结果视图。");
-        } else setError(reason instanceof Error ? reason.message : "实验结果加载失败");
+          setError("实验摘要暂时无法加载，已安全降级为基础结果视图。");
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : "实验结果加载失败");
+        }
       })
       .finally(() => setLoading(false));
   }, [runStatus?.run_id, runStatus?.status]);
@@ -84,7 +98,7 @@ export function ExperimentResultPage({ navigate, initialTab = "实验结论" }: 
       if (!item) return;
       void getModelPackageManifest(item.export_id).then(setPackageManifest).catch(() => setPackageManifest(null));
       void getDeploymentCodePreviews(item.export_id).then((values) => setCodePreview(values[0] ?? null)).catch(() => setCodePreview(null));
-      if (item.deployment_validation_path) void getDeploymentValidation(item.export_id).then(setDeploymentValidation).catch(() => setDeploymentValidation(null));
+      if (item.status === "created") void getDeploymentValidation(item.export_id).then(setDeploymentValidation).catch(() => setDeploymentValidation(null));
     }).catch(() => setModelExport(null));
   }, [runStatus?.run_id]);
 
@@ -101,6 +115,19 @@ export function ExperimentResultPage({ navigate, initialTab = "实验结论" }: 
     if (!result && runFailed) setActiveTab(initialResultTab(false, true));
   }, [result, runFailed]);
 
+  if (restoreError) {
+    return <section className="studio-page">
+      <FeedbackState
+        tone="danger"
+        title="实验结果加载失败"
+        description={restoreError}
+        action={<button className="secondary-button" type="button" onClick={() => navigate("history")}>返回实验中心</button>}
+      />
+    </section>;
+  }
+  if (restoring && !runStatus) {
+    return <section className="studio-page"><section className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在恢复实验结果…</strong></section></section>;
+  }
   if (!runStatus) return <EmptyState navigate={navigate} />;
 
   return <section className="studio-page">
@@ -118,11 +145,11 @@ export function ExperimentResultPage({ navigate, initialTab = "实验结论" }: 
 
     {result || runFailed ? <>
       <div className="studio-tabs" role="tablist" aria-label="实验结果内容">
-        {visibleTabs.map((tab) => <button key={tab} className={activeTab === tab ? "active" : ""} type="button" onClick={() => setActiveTab(tab)}>{tab}</button>)}
+        {visibleTabs.map((tab) => <button key={tab} className={activeTab === tab ? "active" : ""} type="button" onClick={() => { setActiveTab(tab); onTabChange?.(tab); }}>{tab}</button>)}
       </div>
       {result && activeTab === "实验结论" ? <ConclusionTab analysis={summary?.analysis ?? null} result={result} metric={metric} modelNames={summary?.model_display_names ?? {}} insights={insights} insightError={insightError} intelligence={intelligence} presentation={presentation} agentContext={agentContext}/> : null}
       {activeTab === "模型评估" ? result ? <EvaluationTab runId={runStatus.run_id!} result={result} summary={summary} metric={metric}/> : <NoEvaluation/> : null}
-      {result && activeTab === "实验交付" ? <DeliveryTab result={result} runId={runStatus.run_id!} report={report} modelExport={modelExport} packageManifest={packageManifest} deployment={deploymentValidation} codePreview={codePreview} busy={deliveryBusy} onReport={async (format) => { setDeliveryBusy(true); setError(null); try { setReport(await createAlgorithmReport(runStatus.run_id!, format)); } catch (reason) { setError(messageOf(reason, "实验报告生成失败")); } finally { setDeliveryBusy(false); } }} onExport={async () => { if (!result.best_model) return; setDeliveryBusy(true); setError(null); try { const value = await createModelExport(runStatus.run_id!, result.best_model); setModelExport(value); setPackageManifest(await getModelPackageManifest(value.export_id)); } catch (reason) { setError(messageOf(reason, "模型交付包创建失败")); } finally { setDeliveryBusy(false); } }} onValidate={async () => { if (!modelExport) return; setDeliveryBusy(true); setError(null); try { setDeploymentValidation(await createDeploymentValidation(modelExport.export_id)); } catch (reason) { setError(messageOf(reason, "部署验证失败")); } finally { setDeliveryBusy(false); } }} onPreview={async () => { if (!modelExport) return; setDeliveryBusy(true); setError(null); try { setCodePreview(await createDeploymentCodePreview(modelExport.export_id, "both")); } catch (reason) { setError(messageOf(reason, "部署代码 Preview 生成失败")); } finally { setDeliveryBusy(false); } }}/> : null}
+      {result && activeTab === "实验交付" ? <DeliveryTab result={result} runId={runStatus.run_id!} report={report} modelExport={modelExport} packageManifest={packageManifest} deployment={deploymentValidation} codePreview={codePreview} busy={deliveryBusy} onReport={async (format) => { setDeliveryBusy(true); setError(null); try { setReport(await createAlgorithmReport(runStatus.run_id!, format)); } catch (reason) { setError(messageOf(reason, "实验报告生成失败")); } finally { setDeliveryBusy(false); } }} onExport={async () => { if (!result.best_model) return; setDeliveryBusy(true); setError(null); try { const value = await createModelExport(runStatus.run_id!, result.best_model); setModelExport(value); setPackageManifest(await getModelPackageManifest(value.export_id)); } catch (reason) { setError(messageOf(reason, "模型交付包创建失败")); } finally { setDeliveryBusy(false); } }} onDownload={async () => { if (!modelExport) return; setDeliveryBusy(true); setError(null); try { await downloadModelPackage(runStatus.run_id!, modelExport.export_id, modelExport.file_name); } catch (reason) { setError(messageOf(reason, "模型交付包下载失败，请重试")); } finally { setDeliveryBusy(false); } }} onValidate={async () => { if (!modelExport) return; setDeliveryBusy(true); setError(null); try { setDeploymentValidation(await createDeploymentValidation(modelExport.export_id)); } catch (reason) { setError(messageOf(reason, "部署验证失败")); } finally { setDeliveryBusy(false); } }} onPreview={async () => { if (!modelExport) return; setDeliveryBusy(true); setError(null); try { setCodePreview(await createDeploymentCodePreview(modelExport.export_id, "both")); } catch (reason) { setError(messageOf(reason, "部署代码 Preview 生成失败")); } finally { setDeliveryBusy(false); } }}/> : null}
       {activeTab === "复现与审计" ? <AuditTab result={result} compileFeedback={runStatus.compile_feedback ?? null} agentContext={agentContext} runId={runStatus.run_id ?? "未生成"} fallbackLogs={runStatus.log_lines} failedModelIds={runStatus.failed_models} modelNames={summary?.model_display_names ?? {}} navigate={navigate} source={experimentSource} presentation={presentation} reproducibility={reproducibility}/> : null}
     </> : !loading ? <EmptyState navigate={navigate}/> : null}
   </section>;
@@ -197,18 +224,62 @@ function EvaluationTab({ runId, result, summary, metric: _metric }: { runId: str
 
 function NoEvaluation() { return <section className="studio-panel empty-state"><AlertTriangle size={26}/><h2>本次实验未生成可评估模型</h2><p>请前往“复现与审计”查看失败原因、Compiler Feedback 和技术日志。</p></section>; }
 
-function DeliveryTab({ result, runId: _runId, report, modelExport, packageManifest, deployment, codePreview, busy, onReport, onExport, onValidate, onPreview }: {
+function DeliveryTab({ result, runId: _runId, report, modelExport, packageManifest, deployment, codePreview, busy, onReport, onExport, onDownload, onValidate, onPreview }: {
   result: ExperimentRunResult; runId: string; report: AlgorithmReportManifest | null; modelExport: ModelExportRecord | null;
   packageManifest: ModelPackageManifest | null; deployment: DeploymentValidationArtifact | null; codePreview: DeploymentCodePreview | null;
-  busy: boolean; onReport: (format: "html" | "markdown" | "json") => Promise<void>; onExport: () => Promise<void>; onValidate: () => Promise<void>; onPreview: () => Promise<void>;
+  busy: boolean; onReport: (format: "html" | "markdown" | "json") => Promise<void>; onExport: () => Promise<void>; onDownload: () => Promise<void>; onValidate: () => Promise<void>; onPreview: () => Promise<void>;
 }) {
   const artifact = result.metrics._final_model_artifact as { status?: string; error?: string } | undefined;
   const exportAvailable = artifact?.status === "available";
+  const packageValid = modelExport?.status === "created" && packageManifest?.load_validation_status === "passed";
+  const packageState = !modelExport ? (exportAvailable ? "未生成" : "生成失败") : modelExport.status === "missing" ? "文件缺失" : modelExport.status === "failed" ? "生成失败" : packageValid ? "已生成" : "校验失败";
+  const packageGuidance = !exportAvailable
+    ? "当前实验没有可交付的最终模型，请前往模型评估或复现与审计查看原因。"
+    : !modelExport
+      ? "尚未创建模型交付包，请先创建后再下载或进行部署验证。"
+      : modelExport.status === "missing"
+        ? "系统保留了模型包记录，但文件已不存在，请重新生成模型交付包。"
+        : modelExport.status === "invalid"
+          ? "模型包文件可能被修改或损坏，请重新生成后再下载。"
+          : modelExport.status === "failed"
+            ? "模型交付包生成失败，请查看复现与审计中的运行证据。"
+            : packageValid
+              ? "模型交付包已准备好，下一步可以下载，或继续进行部署验证。"
+              : "模型包当前不可继续交付，请重新生成后再下载。";
+  const blockedReason = packageValid ? "" : packageGuidance;
+  const labelMappingComplete = packageManifest ? (Object.keys(packageManifest.label_mapping).length ? "完整" : "未记录映射") : "证据不足";
+  const loadValidationLabel = packageManifest?.load_validation_status === "passed" ? "已通过" : packageManifest?.load_validation_status === "failed" ? "未通过" : "证据不足";
+  const deploymentStatus = deployment ? "目标设备待验证" : "证据不足";
+  const deploymentGuidance = !packageValid ? blockedReason : deployment ? "已完成模型包完整性和本地主机验证，下一步需要在目标设备上验证。" : "模型包有效，可以运行本地主机部署验证。";
+  const previewGuidance = !packageValid ? blockedReason : codePreview ? "Preview 包已生成，可下载交给工程人员继续人工改造和设备验证。" : "模型包有效，可以生成参考调用示例和 C/C++ 接口草案。";
   return <div className="result-tab-stack">
-    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">交付物 1</span><h2>实验报告</h2><p>由后端实验事实生成，可下载并用于评审。</p></div><span className="studio-status-pill">{report ? "已生成" : "可生成"}</span></div><div className="studio-actions"><button className="primary-button" disabled={busy} onClick={() => void onReport("html")}>生成 HTML</button><button className="secondary-button" disabled={busy} onClick={() => void onReport("markdown")}>生成 Markdown</button><button className="secondary-button" disabled={busy} onClick={() => void onReport("json")}>生成 JSON 证据包</button>{report ? <a className="secondary-button" href={`/api/reports/${encodeURIComponent(report.report_id)}/download`}>下载最近报告</a> : null}</div></section>
-    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">交付物 2</span><h2>模型交付包</h2><p>包含最终 Pipeline、feature schema、label mapping、checksum 与加载校验。</p></div><span className="studio-status-pill">{modelExport ? "已生成" : exportAvailable ? "可生成" : "不可用"}</span></div>{!exportAvailable ? <div className="studio-alert warning">{artifact?.error ?? "当前没有可导出的最终模型 Artifact。"}</div> : null}<div className="studio-actions"><button className="primary-button" disabled={busy || !exportAvailable} onClick={() => void onExport()}>{modelExport ? "重新创建模型交付包" : "创建模型交付包"}</button></div>{packageManifest ? <div className="studio-metric-strip"><Metric label="最佳模型" value={modelLabel(result.best_model ?? "")}/><Metric label="特征数量" value={packageManifest.features.length}/><Metric label="加载校验" value={packageManifest.load_validation_status}/><Metric label="文件校验" value={`${packageManifest.files.length} 个 checksum`}/></div> : null}</section>
-    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">交付物 3</span><h2>部署验证</h2><p>前置条件：已生成模型交付包。</p></div><span className="studio-status-pill">{deployment ? "已有验证记录" : modelExport ? "可运行" : "等待模型包"}</span></div>{!modelExport ? <div className="studio-alert warning">尚未创建模型交付包，不能运行部署验证。</div> : null}<button className="primary-button" disabled={busy || !modelExport} onClick={() => void onValidate()}>运行部署验证</button>{deployment ? <div className="studio-metric-strip"><Metric label="Flash" value={measurementLabel(deployment.flash)}/><Metric label="Host P50" value={deployment.host_inference.latency_ms_p50 == null ? "证据不足" : `${deployment.host_inference.latency_ms_p50.toFixed(3)} ms`}/><Metric label="RAM" value={measurementLabel(deployment.ram)}/><Metric label="Target device" value={measurementLabel(deployment.target_device)}/></div> : null}</section>
-    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">交付物 4 · Preview</span><h2>部署代码 Preview</h2><p>Python 推理示例与 C/C++ 接口草案。</p></div><span className="studio-status-pill">{codePreview ? "已生成" : modelExport ? "可生成" : "等待模型包"}</span></div><div className="studio-alert warning">Preview / 非生产级 / 未经过目标设备验证。</div>{!modelExport ? <p className="studio-note">请先生成模型交付包。</p> : null}<div className="studio-actions"><button className="primary-button" disabled={busy || !modelExport} onClick={() => void onPreview()}>生成 Python + C/C++ Preview</button>{codePreview ? <a className="secondary-button" href={`/api/code-previews/${encodeURIComponent(codePreview.preview_id)}/download`}>下载 ZIP</a> : null}</div></section>
+    <section className="studio-panel">
+      <div className="studio-section-heading"><div><span className="studio-kicker">交付物 1</span><h2>实验报告</h2><p>把实验事实整理成适合阅读、归档或系统审计的材料。</p></div><span className="studio-status-pill">{report ? "已生成" : "未生成"}</span></div>
+      <div className="studio-metric-strip"><Metric label="HTML" value="适合浏览器阅读和汇报"/><Metric label="Markdown" value="适合技术文档或知识库"/><Metric label="JSON 证据包" value="适合系统读取和审计"/></div>
+      <div className="studio-alert warning">实验报告不是临床有效性报告、法规合规报告或目标设备测试报告。</div>
+      <div className="studio-actions"><button className="primary-button" disabled={busy} onClick={() => void onReport("html")}>生成 HTML</button><button className="secondary-button" disabled={busy} onClick={() => void onReport("markdown")}>生成 Markdown</button><button className="secondary-button" disabled={busy} onClick={() => void onReport("json")}>生成 JSON 证据包</button>{report ? <a className="secondary-button" href={`/api/reports/${encodeURIComponent(report.report_id)}/download`}>下载最近报告</a> : null}</div>
+    </section>
+    <section className="studio-panel">
+      <div className="studio-section-heading"><div><span className="studio-kicker">交付物 2</span><h2>模型交付包</h2><p>把最终模型、输入输出规则和完整性证据整理成可下载交付物。</p></div><span className="studio-status-pill">{packageState}</span></div>
+      <div className={`studio-alert ${packageValid ? "success" : "warning"}`}>{packageGuidance}</div>
+      {modelExport ? <div className="studio-metric-strip"><Metric label="模型名称" value={modelLabel(modelExport.model_id)}/><Metric label="生成时间" value={new Date(modelExport.created_at).toLocaleString()}/><Metric label="文件大小" value={`${modelExport.file_size_kb} KB`}/><Metric label="Feature 数量" value={packageManifest?.features.length ?? "证据不足"}/><Metric label="Label mapping" value={labelMappingComplete}/><Metric label="加载校验" value={loadValidationLabel}/></div> : null}
+      <div className="studio-actions"><button className="primary-button" disabled={busy || !exportAvailable} title={exportAvailable ? "创建可下载的模型交付包" : packageGuidance} onClick={() => void onExport()}>{modelExport ? "重新创建模型交付包" : "创建模型交付包"}</button><button className="secondary-button" disabled={busy || !packageValid} title={packageValid ? "下载受控 ZIP 模型交付包" : blockedReason} onClick={() => void onDownload()}>下载模型交付包</button></div>
+      <details className="audit-raw-logs"><summary>高级信息与完整性证据</summary>{modelExport ? <div className="detail-fact-grid"><Metric label="Package ID" value={modelExport.package_id ?? modelExport.export_id}/><Metric label="Export ID" value={modelExport.export_id}/><Metric label="完整 checksum" value={modelExport.checksum || "证据不足"}/><Metric label="Manifest 摘要" value={modelExport.manifest_summary || "证据不足"}/><Metric label="证据等级" value={modelExport.evidence_level || "证据不足"}/><Metric label="生成器版本" value={packageManifest?.generator_version ?? "证据不足"}/><Metric label="内部错误详情" value={modelExport.error_message ?? modelExport.error ?? "无"}/></div> : <p className="studio-note">生成模型交付包后可查看 Package ID、checksum 和 Manifest 证据。</p>}{packageManifest ? <><h3>文件清单</h3><ul className="limitation-list">{packageManifest.files.map((file) => <li key={file.path}>{file.path} · {file.size_bytes} B · {file.sha256}</li>)}</ul><details><summary>Manifest JSON</summary><pre className="studio-log-block">{JSON.stringify(packageManifest, null, 2)}</pre></details></> : null}</details>
+    </section>
+    <section className="studio-panel">
+      <div className="studio-section-heading"><div><span className="studio-kicker">交付物 3</span><h2>部署验证</h2><p>检查模型包完整性，并在当前电脑上进行初步运行测量。</p></div><span className="studio-status-pill">{deploymentStatus}</span></div>
+      <div className="studio-alert warning">当前部署验证仅代表模型包完整性和本地主机验证，不代表目标医疗设备验证通过，也不代表可以直接量产。</div>
+      <p className="studio-note">{deploymentGuidance}</p>
+      <button className="primary-button" disabled={busy || !packageValid} title={packageValid ? "运行模型包完整性和本地主机验证" : blockedReason} onClick={() => void onValidate()}>运行部署验证</button>
+      {deployment ? <div className="studio-metric-strip"><Metric label="模型文件大小参考" value={measurementLabel(deployment.flash)}/><Metric label="本地主机推理耗时 P50" value={deployment.host_inference.latency_ms_p50 == null ? "证据不足" : `${deployment.host_inference.latency_ms_p50.toFixed(3)} ms`}/><Metric label="RAM" value={measurementLabel(deployment.ram)}/><Metric label="目标设备" value="目标设备待验证"/></div> : null}
+    </section>
+    <section className="studio-panel">
+      <div className="studio-section-heading"><div><span className="studio-kicker">交付物 4 · Preview</span><h2>部署代码 Preview</h2><p>生成参考调用示例和接口草案，帮助工程团队理解接入方式。</p></div><span className="studio-status-pill">{codePreview ? "已生成" : "未生成"}</span></div>
+      <div className="studio-alert warning">部署代码 Preview 是帮助理解模型输入输出和接入方式的草案，不是生产级 C/C++ 代码，未经过目标设备编译和验证。</div>
+      <div className="studio-metric-strip"><Metric label="Python" value="参考调用示例"/><Metric label="C/C++" value="接口草案"/><Metric label="ZIP" value="Preview 包"/></div>
+      <p className="studio-note">{previewGuidance}</p>
+      <div className="studio-actions"><button className="primary-button" disabled={busy || !packageValid} title={packageValid ? "生成参考调用示例和 C/C++ 接口草案" : blockedReason} onClick={() => void onPreview()}>生成 Python + C/C++ Preview</button>{codePreview && packageValid ? <a className="secondary-button" href={`/api/code-previews/${encodeURIComponent(codePreview.preview_id)}/download`}>下载 Preview 包</a> : <button className="secondary-button" disabled title={!packageValid ? blockedReason : "请先生成部署代码 Preview"}>下载 Preview 包</button>}</div>
+    </section>
   </div>;
 }
 
@@ -259,5 +330,8 @@ function foldStats(value: unknown) { const scores = numericScores(value); if (!s
 function recommendationLabel(value: AnalysisReport["recommendation"]) { return ({ save_model: "建议保存模型", accept_with_warning: "满足性能要求，但需关注风险", optimize: "建议继续优化", review_risk: "建议先复核风险", no_valid_model: "暂无有效模型" } as Record<string, string>)[value]; }
 function resourceSummary(value?: Record<string, unknown>) { if (!value || !Object.keys(value).length) return "未记录"; const flash = value.flash_limit_enabled ? `Flash ${value.flash_limit_kb ?? "?"} KB` : "Flash 未限制"; return `${flash}；RAM ${value.ram_limit_enabled ? `${value.ram_limit_kb ?? "?"} KB` : "未启用"}`; }
 function evidenceState(value: unknown) { return value === null || value === undefined || value === "" ? "缺失" : "已记录"; }
-function measurementLabel(value: { status: string; value?: number | null; unit?: string | null }) { return value.status === "measured" || value.status === "estimated" ? `${value.value ?? "-"} ${value.unit ?? ""} · ${value.status === "measured" ? "已测量" : "估算"}` : value.status; }
+function measurementLabel(value: { status: string; value?: number | null; unit?: string | null }) {
+  if (value.status === "measured" || value.status === "estimated") return `${value.value ?? "-"} ${value.unit ?? ""} · ${value.status === "measured" ? "已测量" : "估算"}`;
+  return ({ unsupported: "不支持 / 证据不足", evidence_insufficient: "证据不足", target_device_validation_required: "目标设备待验证", not_comparable: "不可比较" } as Record<string, string>)[value.status] ?? "证据不足";
+}
 function messageOf(value: unknown, fallback: string) { return value instanceof Error ? value.message : fallback; }

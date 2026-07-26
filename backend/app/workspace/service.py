@@ -59,6 +59,7 @@ class WorkspaceService:
                 candidates.append(WorkspaceCleanupCandidate(
                     category=category, relative_path=path.relative_to(root).as_posix(),
                     size_bytes=self._size(path), protected=is_protected,
+                    referenced_by=self._export_references(resolved) if category == "exports" else [],
                     reason="有效实验资产或其引用受保护" if is_protected else "超过保留期且未被有效 Run 引用",
                 ))
         plan = WorkspaceCleanupPlan(
@@ -125,6 +126,22 @@ class WorkspaceService:
             if plan and plan.source_path:
                 paths.add(Path(plan.source_path).resolve())
         return paths
+
+    def _export_references(self, path: Path) -> list[str]:
+        root = self.roots["exports"].resolve()
+        if root not in path.parents:
+            return []
+        package_id = path.relative_to(root).parts[0]
+        record_path = root / "_records" / f"{package_id}.json"
+        if not record_path.is_file():
+            record_path = root / package_id / "export_record.json"
+        try:
+            import json
+            value = json.loads(record_path.read_text("utf-8"))
+            run_id = value.get("run_id")
+            return [f"run:{run_id}", f"package:{package_id}"] if run_id else [f"package:{package_id}"]
+        except (OSError, ValueError):
+            return [f"package:{package_id}"]
 
 
 default_workspace_service = WorkspaceService()

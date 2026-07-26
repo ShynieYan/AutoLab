@@ -91,12 +91,20 @@ class ModelPackageManifest(DeliveryModel):
     source_plan_id: Optional[str] = None
     source_dataset_sha256: Optional[str] = None
     model_id: str
+    model_name: Optional[str] = None
     model_format: Literal["python_pickle"] = "python_pickle"
     features: list[FeatureSchemaItem]
     target_name: str
     label_mapping: dict[str, Any] = Field(default_factory=dict)
     best_params: dict[str, Any] = Field(default_factory=dict)
     metric_summary: dict[str, Optional[float]] = Field(default_factory=dict)
+    metric: Optional[str] = None
+    score: Optional[float] = None
+    preprocessing_summary: dict[str, Any] = Field(default_factory=dict)
+    validation_strategy: Optional[str] = None
+    model_file_checksum: Optional[str] = None
+    package_checksum: Optional[str] = None
+    generator_version: str = "p1.8"
     runtime_environment: dict[str, str] = Field(default_factory=dict)
     files: list[ModelPackageFile] = Field(default_factory=list)
     load_validation_status: Literal["pending", "passed", "failed"] = "pending"
