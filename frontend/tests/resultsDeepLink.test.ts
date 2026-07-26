@@ -19,13 +19,13 @@ test("Results URL includes run_id and a stable tab key", () => {
   assert.equal(resultUrl("run 42", "实验交付"), "#/results/run%2042?tab=delivery");
   assert.equal(resultTabKey("实验结论"), "conclusion");
   assert.equal(resultTabKey("模型评估"), "evaluation");
-  assert.equal(resultTabKey("复现与审计"), "audit");
+  assert.equal(resultTabKey("运行记录与审计"), "audit");
 });
 
 test("Results deep links restore every supported tab", () => {
   assert.deepEqual(parseResultHash("#/results/run-1?tab=delivery"), { runId: "run-1", tab: "实验交付" });
   assert.deepEqual(parseResultHash("#/results/run-1?tab=evaluation"), { runId: "run-1", tab: "模型评估" });
-  assert.deepEqual(parseResultHash("#/results/run-1?tab=audit"), { runId: "run-1", tab: "复现与审计" });
+  assert.deepEqual(parseResultHash("#/results/run-1?tab=audit"), { runId: "run-1", tab: "运行记录与审计" });
   assert.deepEqual(parseResultHash("#/results/run-1"), { runId: "run-1", tab: "实验结论" });
 });
 
@@ -48,7 +48,7 @@ test("direct Results entry restores backend state by run_id and degrades safely"
 test("tab switching updates the stable URL and failed runs prefer audit", () => {
   assert.match(results, /onTabChange\?\.\(tab\)/);
   assert.match(app, /history\[mode === "push" \? "pushState" : "replaceState"\]/);
-  assert.match(app, /runStatus\.status === "failed" \? "复现与审计" : "实验结论"/);
+  assert.match(app, /runStatus\.status === "failed" \? "运行记录与审计" : "实验结论"/);
   assert.match(app, /tab === "audit" \|\| runStatus\.status === "failed"/);
 });
 

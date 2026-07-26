@@ -1,4 +1,4 @@
-export const resultTabs = ["实验结论", "模型评估", "实验交付", "复现与审计"] as const;
+export const resultTabs = ["实验结论", "模型评估", "实验交付", "运行记录与审计"] as const;
 export type ResultTab = (typeof resultTabs)[number];
 
 export const resultTabKeys = ["conclusion", "evaluation", "delivery", "audit"] as const;
@@ -8,14 +8,14 @@ const tabToKey: Record<ResultTab, ResultTabKey> = {
   实验结论: "conclusion",
   模型评估: "evaluation",
   实验交付: "delivery",
-  复现与审计: "audit"
+  运行记录与审计: "audit"
 };
 
 const keyToTab: Record<ResultTabKey, ResultTab> = {
   conclusion: "实验结论",
   evaluation: "模型评估",
   delivery: "实验交付",
-  audit: "复现与审计"
+  audit: "运行记录与审计"
 };
 
 export type ResultLocation = { runId: string; tab: ResultTab };
@@ -47,10 +47,10 @@ export function parseResultHash(hash: string): ResultLocation | null {
 
 export function availableResultTabs(hasResult: boolean, runFailed: boolean): readonly ResultTab[] {
   if (hasResult) return resultTabs;
-  if (runFailed) return ["模型评估", "复现与审计"];
+  if (runFailed) return ["模型评估", "运行记录与审计"];
   return [];
 }
 
 export function initialResultTab(hasResult: boolean, runFailed: boolean): ResultTab {
-  return !hasResult && runFailed ? "复现与审计" : "实验结论";
+  return !hasResult && runFailed ? "运行记录与审计" : "实验结论";
 }

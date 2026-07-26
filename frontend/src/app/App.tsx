@@ -116,7 +116,7 @@ export function App() {
     if (next === "results") {
       const status = workflowStore.getSnapshot().runStatus;
       const runId = status?.run_id ?? resultLocation?.runId;
-      if (runId) openResultLocation(runId, status?.status === "failed" ? "复现与审计" : "实验结论");
+      if (runId) openResultLocation(runId, status?.status === "failed" ? "运行记录与审计" : "实验结论");
       else setPage("results");
       return;
     }
@@ -143,7 +143,7 @@ export function App() {
           // ExperimentResultPage will retry and safely fall back to the base result endpoint.
         }
       }
-      openResultLocation(runId, tab === "audit" || runStatus.status === "failed" ? "复现与审计" : "实验结论");
+      openResultLocation(runId, tab === "audit" || runStatus.status === "failed" ? "运行记录与审计" : "实验结论");
     } catch {
       const next = { runId, tab };
       setDetailLocation(next);

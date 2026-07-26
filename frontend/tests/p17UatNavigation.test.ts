@@ -33,8 +33,9 @@ test("可选 Artifact 独立加载，不使用 Promise.all 阻塞概览", () => 
   assert.match(detail, /getRunModelExports\(runId\)/);
 });
 
-test("复现页面提供证据、预检、Manifest 下载和复现草案", () => {
-  for (const text of ["复现证据", "运行复现预检", "下载复现清单 JSON", "创建复现草案", "无法声明完整复现"]) assert.match(detail, new RegExp(text));
+test("历史详情只提供记录完整度，不提供复现任务入口", () => {
+  for (const text of ["记录完整度", "运行证据", "高级证据"]) assert.match(detail, new RegExp(text));
+  for (const text of ["运行复现预检", "下载复现清单 JSON", "创建复现草案", "创建复现实验"]) assert.doesNotMatch(detail, new RegExp(text));
 });
 
 test("模型交付禁用状态均有可见原因且创建错误不会被吞掉", () => {

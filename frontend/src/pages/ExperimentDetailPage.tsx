@@ -1,20 +1,20 @@
-import { AlertTriangle, CheckCircle2, Download, FileArchive, GitBranch, RefreshCw, RotateCcw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileArchive, GitBranch, RefreshCw, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import type { PageKey } from "../app/App";
 import {
-  createDeploymentValidation, createDraftFromHistory, createModelExport, generateExperimentIntelligence,
+  createDeploymentValidation, createModelExport, generateExperimentIntelligence,
   createAlgorithmReport, createDeploymentCodePreview,
   getLLMSettings, getRunAlgorithmReports, getDeploymentCodePreviews,
   getDeploymentValidation, getExperimentHistoryDetail, getExperimentIntelligence, getModelPackageManifest,
-  getReproducibilityManifest, getReproductionPreflight, getRunLineage, getRunModelExports, getRunStatus,
+  getReproducibilityManifest, getRunLineage, getRunModelExports, getRunStatus,
   getRunSummary, getExperimentSuggestions, generateExperimentSuggestion, abandonExperimentSuggestion, createAdvisorCandidateDraft
 } from "../api/client";
 import { createSetupSession } from "../stores/setupSession";
 import { workflowStore } from "../stores/workflowStore";
 import type {
   AlgorithmReportManifest, DeploymentCodePreview, DeploymentValidationArtifact, ExperimentHistoryDetail, ExperimentIntelligenceReport, ExperimentSummaryResponse,
-  LineageGraph, ModelExportRecord, ModelPackageManifest, ReproducibilityManifest, ReproductionPreflight, ExperimentSuggestion
+  LineageGraph, ModelExportRecord, ModelPackageManifest, ReproducibilityManifest, ExperimentSuggestion
 } from "../types/p0";
 
 export type ExperimentDetailTab = "overview" | "results" | "reports" | "advisor" | "reproducibility" | "lineage" | "model-package" | "deployment" | "intelligence" | "audit";
@@ -23,7 +23,7 @@ const tabs: Array<{ id: ExperimentDetailTab; label: string }> = [
   { id: "reports", label: "实验报告" },
   { id: "advisor", label: "AI 下一步建议" },
   { id: "overview", label: "实验概览" }, { id: "results", label: "实验结果" },
-  { id: "reproducibility", label: "复现与证据" }, { id: "lineage", label: "Lineage 追溯" },
+  { id: "reproducibility", label: "记录完整度" }, { id: "lineage", label: "Lineage 追溯" },
   { id: "model-package", label: "模型交付包" }, { id: "deployment", label: "部署验证" },
   { id: "intelligence", label: "智能结论" }, { id: "audit", label: "运行审计" }
 ];
@@ -40,7 +40,6 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
   const [detail, setDetail] = useState<ExperimentHistoryDetail | null>(null);
   const [summary, setSummary] = useState<ExperimentSummaryResponse | null>(null);
   const [manifest, setManifest] = useState<ReproducibilityManifest | null>(null);
-  const [preflight, setPreflight] = useState<ReproductionPreflight | null>(null);
   const [lineage, setLineage] = useState<LineageGraph | null>(null);
   const [exports, setExports] = useState<ModelExportRecord[]>([]);
   const [packageManifest, setPackageManifest] = useState<ModelPackageManifest | null>(null);
@@ -64,12 +63,12 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
   useEffect(() => { setTab(initialTab); }, [initialTab]);
   useEffect(() => {
     let active = true;
-    setLoading(true); setDetail(null); setSummary(null); setManifest(null); setPreflight(null); setLineage(null);
+    setLoading(true); setDetail(null); setSummary(null); setManifest(null); setLineage(null);
     setExports([]); setPackageManifest(null); setDeployment(null); setIntelligence(null); setReport(null); setReports([]); setCodePreview(null); setCodePreviews([]); setErrors({});
     getExperimentHistoryDetail(runId).then((value) => { if (active) setDetail(value); }).catch((reason) => active && errorFor("base", reason, "实验详情加载失败"))
       .finally(() => active && setLoading(false));
     getRunSummary(runId).then((value) => { if (active) setSummary(value); }).catch((reason) => active && errorFor("results", reason, "实验结果不可用"));
-    getReproducibilityManifest(runId).then((value) => { if (active) setManifest(value); }).catch((reason) => active && errorFor("manifest", reason, "复现清单加载失败"));
+    getReproducibilityManifest(runId).then((value) => { if (active) setManifest(value); }).catch((reason) => active && errorFor("manifest", reason, "运行证据加载失败"));
     getRunLineage(runId).then((value) => { if (active) setLineage(value); }).catch((reason) => active && errorFor("lineage", reason, "Lineage 加载失败"));
     getRunModelExports(runId).then(async (value) => {
       if (!active) return; setExports(value);
@@ -94,18 +93,6 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
   const artifact = result?.metrics?._final_model_artifact as { status?: string; error?: string; model_id?: string } | undefined;
   const exportRule = useMemo(() => getExportRule(experiment?.status, experiment?.artifact_available, artifact), [artifact, experiment]);
 
-  async function loadPreflight() {
-    setBusy("preflight"); clearError("preflight");
-    try { setPreflight(await getReproductionPreflight(runId)); } catch (reason) { errorFor("preflight", reason, "复现预检失败"); } finally { setBusy(null); }
-  }
-  async function createDraft() {
-    setBusy("draft"); clearError("draft");
-    try {
-      const response = await createDraftFromHistory(runId);
-      const session = { ...createSetupSession(response.dataset, response.review), controlMode: response.preview.control_mode, fieldDecisions: response.preview.decisions, planPreview: response.preview, planId: response.preview.plan_id, planRevision: response.preview.revision, planStatus: response.preview.status, capabilityCheck: response.preview.capability_check, confirmationStatus: "ready" as const, currentStage: "settings" as const };
-      workflowStore.setDataset(response.dataset); workflowStore.setSetupSession(session); navigate("feature");
-    } catch (reason) { errorFor("draft", reason, "无法创建复现草案"); } finally { setBusy(null); }
-  }
   async function createExport() {
     if (!exportRule.available || !result?.best_model) return;
     setBusy("export"); clearError("export");
@@ -128,18 +115,13 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
   async function generateAdvice(mode: "rule" | "llm", goal: string) { setBusy("advisor"); clearError("advisor"); try { const value = await generateExperimentSuggestion(runId, mode, goal); setSuggestions((current) => [value, ...current.filter((item) => item.suggestion_id !== value.suggestion_id)]); } catch (reason) { errorFor("advisor", reason, "AI 建议生成失败"); } finally { setBusy(null); } }
   async function abandonAdvice(id: string) { setBusy("advisor"); try { const value = await abandonExperimentSuggestion(id); setSuggestions((current) => current.map((item) => item.suggestion_id === id ? value : item)); } catch (reason) { errorFor("advisor", reason, "放弃建议失败"); } finally { setBusy(null); } }
   async function adviceToDraft(id: string, selected: string[]) { setBusy("advisor-draft"); clearError("advisor"); try { const response = await createAdvisorCandidateDraft(id, selected); const session = { ...createSetupSession(response.dataset, response.review), controlMode: response.preview.control_mode, fieldDecisions: response.preview.decisions, planPreview: response.preview, planId: response.preview.plan_id, planRevision: response.preview.revision, planStatus: response.preview.status, capabilityCheck: response.preview.capability_check, confirmationStatus: "ready" as const, currentStage: "confirmation" as const }; workflowStore.setDataset(response.dataset); workflowStore.setSetupSession(session); navigate("plan"); } catch (reason) { errorFor("advisor", reason, "建议未通过 Validator / Compiler 检查"); } finally { setBusy(null); } }
-  function downloadManifest() {
-    if (!manifest) return;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = `${runId}_reproducibility_manifest.json`; link.click(); URL.revokeObjectURL(url);
-  }
 
   if (loading) return <div className="studio-page"><DetailSkeleton /></div>;
   if (!detail) return <div className="studio-page"><ErrorPanel message={errors.base ?? "实验不存在"} onRetry={() => location.reload()} /></div>;
 
   return <div className="studio-page experiment-detail-page">
     <nav className="experiment-breadcrumb" aria-label="面包屑"><button onClick={() => navigate("history")}>实验中心</button><span>/</span><span>{experiment?.experiment_name}</span><span>/</span><strong>{tabs.find((item) => item.id === tab)?.label}</strong></nav>
-    <header className="studio-page-header experiment-detail-header"><div><span className="studio-kicker">统一实验详情</span><h1>{experiment?.experiment_name}</h1><p><code>{runId}</code> · {statusLabel(experiment?.status)}</p></div><div className="detail-header-actions"><button className="secondary-button" onClick={() => selectTab("reproducibility")}>创建复现实验</button>{exportRule.available ? <button className="primary-button" onClick={() => selectTab("model-package")}>模型交付</button> : null}</div></header>
+    <header className="studio-page-header experiment-detail-header"><div><span className="studio-kicker">统一实验详情</span><h1>{experiment?.experiment_name}</h1><p><code>{runId}</code> · {statusLabel(experiment?.status)}</p></div><div className="detail-header-actions"><button className="secondary-button" onClick={() => selectTab("audit")}>查看运行记录</button>{exportRule.available ? <button className="primary-button" onClick={() => selectTab("model-package")}>模型交付</button> : null}</div></header>
     <div className="experiment-detail-tabs" role="tablist" aria-label="实验资产">
       {tabs.map((item) => <button role="tab" aria-selected={tab === item.id} className={tab === item.id ? "active" : ""} key={item.id} onClick={() => selectTab(item.id)}>{item.label}</button>)}
     </div>
@@ -149,9 +131,9 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
     {tab === "results" ? <Results summary={summary} error={errors.results} onRetry={() => location.reload()} /> : null}
     {tab === "reports" ? <><Reports report={report} busy={busy} error={errors.report ?? errors.reports} llmEnabled={llmEnabled} onGenerate={generateReport} /><ReportHistory values={reports} /></> : null}
     {tab === "advisor" ? <AdvisorPanel values={suggestions} llmEnabled={llmEnabled} busy={busy} error={errors.advisor} onGenerate={generateAdvice} onAbandon={abandonAdvice} onDraft={adviceToDraft} /> : null}
-    {tab === "reproducibility" ? <Reproducibility manifest={manifest} preflight={preflight} errors={errors} busy={busy} onPreflight={loadPreflight} onDraft={createDraft} onDownload={downloadManifest} /> : null}
+    {tab === "reproducibility" ? <RecordCompleteness manifest={manifest} errors={errors} /> : null}
     {tab === "lineage" ? <Lineage graph={lineage} error={errors.lineage} /> : null}
-    {tab === "model-package" ? <><ModelPackage rule={exportRule} exports={exports} manifest={packageManifest} error={errors.export ?? errors.exports ?? errors.package} busy={busy} onCreate={createExport} onDraft={() => selectTab("reproducibility")} /> <CodePreviewPanel hasExport={Boolean(exports[0])} value={codePreview} busy={busy} error={errors["code-preview"] ?? errors["code-preview-list"]} onGenerate={generateCodePreview} /><PreviewHistory values={codePreviews} /></> : null}
+    {tab === "model-package" ? <><ModelPackage rule={exportRule} exports={exports} manifest={packageManifest} error={errors.export ?? errors.exports ?? errors.package} busy={busy} onCreate={createExport} /> <CodePreviewPanel hasExport={Boolean(exports[0])} value={codePreview} busy={busy} error={errors["code-preview"] ?? errors["code-preview-list"]} onGenerate={generateCodePreview} /><PreviewHistory values={codePreviews} /></> : null}
     {tab === "deployment" ? <Deployment value={deployment} hasExport={Boolean(exports[0])} error={errors.deployment} busy={busy} onValidate={validateDeployment} /> : null}
     {tab === "intelligence" ? <Intelligence value={intelligence} error={errors.intelligence} busy={busy} onGenerate={generateIntelligence} /> : null}
     {tab === "audit" ? <Audit detail={detail} summary={summary} manifest={manifest} /> : null}
@@ -174,10 +156,10 @@ function Results({ summary, error, onRetry }: { summary: ExperimentSummaryRespon
   return <div className="detail-tab-content"><section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">后端保存结果</span><h2>实验结果</h2></div></div><div className="detail-fact-grid"><Fact label="最佳模型" value={summary.model_display_names?.[result.best_model ?? ""] ?? result.best_model ?? "尚未产生"} /><Fact label="核心指标" value={best?.metric ?? "证据不足"} /><Fact label="最佳分数" value={best ? best.score.toFixed(4) : "尚未产生"} /><Fact label="成功模型" value={result.ranking.length} /></div></section><section className="studio-panel"><h2>模型排行榜</h2>{result.ranking.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>排名</th><th>模型</th><th>指标</th><th>分数</th><th>训练耗时</th></tr></thead><tbody>{result.ranking.map((row) => <tr key={row.model_id}><td>{row.rank}</td><td>{summary.model_display_names?.[row.model_id] ?? row.model_id}</td><td>{row.metric}</td><td>{row.score.toFixed(4)}</td><td>{row.fit_time_sec.toFixed(2)} 秒</td></tr>)}</tbody></table></div> : <Empty text="没有成功完成训练的模型。" />}</section></div>;
 }
 
-function Reproducibility({ manifest, preflight, errors, busy, onPreflight, onDraft, onDownload }: { manifest: ReproducibilityManifest | null; preflight: ReproductionPreflight | null; errors: Record<string, string | null>; busy: string | null; onPreflight: () => void; onDraft: () => void; onDownload: () => void }) {
-  if (!manifest) return <ErrorPanel message={errors.manifest ?? "复现证据尚未生成。"} />;
+function RecordCompleteness({ manifest, errors }: { manifest: ReproducibilityManifest | null; errors: Record<string, string | null> }) {
+  if (!manifest) return <ErrorPanel message={errors.manifest ?? "运行证据尚未生成，记录不可用。"} />;
   const insufficient = manifest.evidence_status !== "complete";
-  return <div className="detail-tab-content">{insufficient ? <div className="studio-alert warning"><AlertTriangle size={18} />该历史实验缺少完整复现证据，无法声明完整复现。</div> : <div className="studio-alert success"><CheckCircle2 size={18} />复现证据字段完整；实际复现仍需通过预检并重新确认方案。</div>}<section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">Reproducibility Manifest V1</span><h2>复现证据</h2></div><span className="studio-status-pill">{insufficient ? "证据不足" : "完整"}</span></div><div className="evidence-list"><Evidence label="Dataset SHA-256" value={manifest.dataset_sha256} /><Evidence label="Confirmed Plan Hash" value={manifest.confirmed_plan_sha256} /><Evidence label="Compiled YAML Hash" value={manifest.compiled_yaml_sha256} /><Evidence label="Random Seed" value={manifest.random_seed} /><Evidence label="Split Fingerprint" value={manifest.split_fingerprint} /><Evidence label="Split 类型" value={manifest.split_fingerprint_kind} /></div><h3>运行环境</h3><KeyValues values={manifest.runtime_environment} />{manifest.limitations.length ? <><h3>证据缺口</h3><ul className="limitation-list">{manifest.limitations.map((item) => <li key={item}>{item}</li>)}</ul></> : null}<div className="studio-actions"><button className="secondary-button" onClick={onDownload}><Download size={16} />下载复现清单 JSON</button><button className="secondary-button" disabled={busy !== null} onClick={onPreflight}>{busy === "preflight" ? "预检中…" : "运行复现预检"}</button><button className="primary-button" disabled={busy !== null} onClick={onDraft}>{busy === "draft" ? "创建中…" : "创建复现草案"}</button></div>{errors.preflight ? <InlineError message={errors.preflight} /> : null}{errors.draft ? <InlineError message={errors.draft} /> : null}</section>{preflight ? <section className="studio-panel"><h2>复现预检：{preflight.overall_status}</h2><div className="preflight-list">{preflight.checks.map((check) => <article key={check.field}><span className={`evidence-dot ${check.status}`} /><div><strong>{check.field}</strong><p>{check.message}</p></div><b>{check.status}</b></article>)}</div>{preflight.limitations.map((item) => <p className="studio-note" key={item}>{item}</p>)}</section> : null}</div>;
+  return <div className="detail-tab-content"><section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">Run Evidence</span><h2>记录完整度</h2></div><span className="studio-status-pill">{insufficient ? "证据不足" : "完整"}</span></div><p className="studio-note">这里只说明本次运行记录是否齐全，不提供实验重跑能力。</p><div className="evidence-list"><Evidence label="数据指纹" value={manifest.dataset_sha256 ? "已记录" : "缺失：无法确认当前数据与本次实验一致"} /><Evidence label="方案与执行哈希" value={manifest.confirmed_plan_sha256 && manifest.compiled_yaml_sha256 ? "已记录" : "缺失：无法完整核对设置与执行配置"} /><Evidence label="随机种子" value={manifest.random_seed ?? "缺失：后续运行结果可能不完全一致"} /><Evidence label="切分指纹" value={manifest.split_fingerprint ? "已记录" : "缺失：无法证明训练 / 验证切分完全一致"} /></div>{manifest.limitations.length ? <><h3>缺失项影响</h3><ul className="limitation-list">{manifest.limitations.map((item) => <li key={item}>{item}</li>)}</ul></> : null}<details className="audit-raw-logs"><summary>高级证据</summary><pre className="studio-log-block">{JSON.stringify(manifest, null, 2)}</pre></details></section></div>;
 }
 
 function Lineage({ graph, error }: { graph: LineageGraph | null; error?: string | null }) {
@@ -192,12 +174,12 @@ function getExportRule(status?: string, evaluationAvailable?: boolean, artifact?
   if (normalized === "failed") return { available: false, reason: "实验运行失败，没有可交付的最终模型。" };
   if (!evaluationAvailable) return { available: false, reason: "评估产物缺失，无法确认模型交付条件。" };
   if (artifact?.status === "failed") return { available: false, reason: artifact.error ? `最终模型 Artifact 生成失败：${artifact.error}` : "最终模型 Artifact 生成失败。" };
-  if (artifact?.status !== "available") return { available: false, reason: "历史实验缺少最终模型 Artifact，建议创建复现草案并重新运行。" };
+  if (artifact?.status !== "available") return { available: false, reason: "历史实验缺少最终模型 Artifact，无法创建交付包；请查看运行记录排查缺失原因。" };
   return { available: true, reason: "最终模型 Artifact 和评估产物可用，可以创建 Python 模型交付包。" };
 }
 
-function ModelPackage({ rule, exports, manifest, error, busy, onCreate, onDraft }: { rule: ExportRule; exports: ModelExportRecord[]; manifest: ModelPackageManifest | null; error?: string | null; busy: string | null; onCreate: () => void; onDraft: () => void }) {
-  return <div className="detail-tab-content"><section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">Model Package Manifest V1</span><h2>模型交付包</h2></div><FileArchive /></div><div className={`studio-alert ${rule.available ? "success" : "warning"}`}>{rule.available ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}{rule.reason}</div><div className="studio-actions"><button className="primary-button" disabled={!rule.available || busy !== null} onClick={onCreate}>{busy === "export" ? "正在创建…" : exports.length ? "重新创建交付包" : "创建模型交付包"}</button>{!rule.available ? <button className="secondary-button" onClick={onDraft}>查看复现与重新运行入口</button> : null}</div>{error ? <InlineError message={error} /> : null}</section>{exports.length ? <section className="studio-panel"><h2>已有交付包</h2>{exports.map((item) => <article className="export-record" key={item.export_id}><div><strong>{item.export_id}</strong><p>{item.model_id} · {new Date(item.created_at).toLocaleString()}</p></div><span className="studio-status-pill">{item.status}</span><code>{item.file_name || "受控 HTTP 下载"}</code>{item.error ? <InlineError message={item.error} /> : null}</article>)}</section> : null}{manifest ? <section className="studio-panel"><h2>文件清单与加载校验</h2><div className="detail-fact-grid"><Fact label="模型格式" value={manifest.model_format} /><Fact label="加载验证" value={manifest.load_validation_status} /><Fact label="目标字段" value={manifest.target_name} /><Fact label="特征数量" value={manifest.features.length} /></div><div className="table-wrap studio-table-card"><table><thead><tr><th>文件</th><th>大小</th><th>SHA-256</th></tr></thead><tbody>{manifest.files.map((file) => <tr key={file.path}><td>{file.path}</td><td>{file.size_bytes} B</td><td><code>{file.sha256}</code></td></tr>)}</tbody></table></div>{manifest.limitations.map((item) => <p className="studio-note" key={item}>{item}</p>)}</section> : null}</div>;
+function ModelPackage({ rule, exports, manifest, error, busy, onCreate }: { rule: ExportRule; exports: ModelExportRecord[]; manifest: ModelPackageManifest | null; error?: string | null; busy: string | null; onCreate: () => void }) {
+  return <div className="detail-tab-content"><section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">Model Package Manifest V1</span><h2>模型交付包</h2></div><FileArchive /></div><div className={`studio-alert ${rule.available ? "success" : "warning"}`}>{rule.available ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}{rule.reason}</div><div className="studio-actions"><button className="primary-button" disabled={!rule.available || busy !== null} onClick={onCreate}>{busy === "export" ? "正在创建…" : exports.length ? "重新创建交付包" : "创建模型交付包"}</button></div>{error ? <InlineError message={error} /> : null}</section>{exports.length ? <section className="studio-panel"><h2>已有交付包</h2>{exports.map((item) => <article className="export-record" key={item.export_id}><div><strong>{item.export_id}</strong><p>{item.model_id} · {new Date(item.created_at).toLocaleString()}</p></div><span className="studio-status-pill">{item.status}</span><code>{item.file_name || "受控 HTTP 下载"}</code>{item.error ? <InlineError message={item.error} /> : null}</article>)}</section> : null}{manifest ? <section className="studio-panel"><h2>文件清单与加载校验</h2><div className="detail-fact-grid"><Fact label="模型格式" value={manifest.model_format} /><Fact label="加载验证" value={manifest.load_validation_status} /><Fact label="目标字段" value={manifest.target_name} /><Fact label="特征数量" value={manifest.features.length} /></div><div className="table-wrap studio-table-card"><table><thead><tr><th>文件</th><th>大小</th><th>SHA-256</th></tr></thead><tbody>{manifest.files.map((file) => <tr key={file.path}><td>{file.path}</td><td>{file.size_bytes} B</td><td><code>{file.sha256}</code></td></tr>)}</tbody></table></div>{manifest.limitations.map((item) => <p className="studio-note" key={item}>{item}</p>)}</section> : null}</div>;
 }
 
 function Deployment({ value, hasExport, error, busy, onValidate }: { value: DeploymentValidationArtifact | null; hasExport: boolean; error?: string | null; busy: string | null; onValidate: () => void }) {

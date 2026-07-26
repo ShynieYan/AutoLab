@@ -19,7 +19,7 @@ test("delivery states and next steps are written in product-facing Chinese", () 
     "尚未创建模型交付包，请先创建后再下载或进行部署验证",
     "系统保留了模型包记录，但文件已不存在，请重新生成模型交付包",
     "模型包文件可能被修改或损坏，请重新生成后再下载",
-    "模型交付包生成失败，请查看复现与审计中的运行证据",
+    "模型交付包生成失败，请查看运行记录与审计中的运行证据",
     "证据不足",
     "目标设备待验证",
   ]) assert.match(results, new RegExp(text));

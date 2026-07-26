@@ -6,8 +6,8 @@ const results = readFileSync(new URL("../src/pages/ExperimentResultPage.tsx", im
 const settings = readFileSync(new URL("../src/pages/FeatureExperimentPage.tsx", import.meta.url), "utf8");
 const plan = readFileSync(new URL("../src/pages/AgentPlanPage.tsx", import.meta.url), "utf8");
 
-test("Results Phase 1 提供结论、评估、交付和复现审计", () => {
-  for (const text of ["简版实验口径", "实验报告", "模型交付包", "部署验证", "部署代码 Preview", "复现证据状态", "高级证据"]) {
+test("Results Phase 1 提供结论、评估、交付和运行审计", () => {
+  for (const text of ["简版实验口径", "实验报告", "模型交付包", "部署验证", "部署代码 Preview", "记录完整度", "高级证据"]) {
     assert.match(results, new RegExp(text));
   }
   assert.doesNotMatch(results, /activeTab === "实验设计"/);

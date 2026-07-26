@@ -50,5 +50,5 @@ test("实验中心内部筛选逻辑保留但不显示状态下拉，Results 四
   assert.doesNotMatch(history, /aria-label="状态筛选"/);
   assert.doesNotMatch(history, /<option value="">全部状态<\/option>/);
   assert.match(history, /autolab:history-filter/);
-  for (const tab of ["实验结论", "模型评估", "实验交付", "复现与审计"]) assert.match(resultsNavigation, new RegExp(tab));
+  for (const tab of ["实验结论", "模型评估", "实验交付", "运行记录与审计"]) assert.match(resultsNavigation, new RegExp(tab));
 });

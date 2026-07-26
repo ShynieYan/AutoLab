@@ -7,16 +7,16 @@ import { StepPills } from "../components/StepPills";
 import { FeedbackState } from "../components/feedback/FeedbackState";
 import { metricLabel, modelLabel, searchBudgetLabel, validationLabel } from "../components/presentation/displayLabels";
 import { describeTechnicalMessage } from "../components/presentation/userFacingError";
-import { AgentRunContextCard } from "../components/results/AgentRunContextCard";
 import { EvaluationOverview } from "../components/results/EvaluationOverview";
 import { ExperimentSourceCard } from "../components/results/ExperimentSourceCard";
 import { ModelEvaluationPanel } from "../components/results/ModelEvaluationPanel";
 import { OptimizationAdvisorCard } from "../components/results/OptimizationAdvisorCard";
 import { parameterRows } from "../components/results/parameterPresentation";
 import { availableResultTabs, initialResultTab, type ResultTab } from "../components/results/resultNavigation";
+import { assessRecordCompleteness, deliveryRecordStatus, downloadRunRecord, structuredRecordValue, type RunRecordExport } from "../components/results/runRecordExport";
 import { useWorkflow } from "../stores/useWorkflow";
 import { workflowStore } from "../stores/workflowStore";
-import type { AgentSessionDetail, AlgorithmReportManifest, AnalysisReport, CompileFeedback, DeploymentCodePreview, DeploymentValidationArtifact, ExperimentIntelligenceReport, ExperimentRunResult, ModelExportRecord, ModelPackageManifest, OptimizationInsight, ReproducibilityManifest, ResultPresentationContext } from "../types/p0";
+import type { AgentSessionDetail, AlgorithmReportManifest, AnalysisReport, CompileFeedback, DeploymentCodePreview, DeploymentValidationArtifact, ExperimentIntelligenceReport, ExperimentRunResult, ExperimentRunStatus, ModelExportRecord, ModelPackageManifest, OptimizationInsight, ReproducibilityManifest, ResultPresentationContext } from "../types/p0";
 
 type Props = {
   navigate: (page: PageKey) => void;
@@ -150,7 +150,7 @@ export function ExperimentResultPage({
       {result && activeTab === "实验结论" ? <ConclusionTab analysis={summary?.analysis ?? null} result={result} metric={metric} modelNames={summary?.model_display_names ?? {}} insights={insights} insightError={insightError} intelligence={intelligence} presentation={presentation} agentContext={agentContext}/> : null}
       {activeTab === "模型评估" ? result ? <EvaluationTab runId={runStatus.run_id!} result={result} summary={summary} metric={metric}/> : <NoEvaluation/> : null}
       {result && activeTab === "实验交付" ? <DeliveryTab result={result} runId={runStatus.run_id!} report={report} modelExport={modelExport} packageManifest={packageManifest} deployment={deploymentValidation} codePreview={codePreview} busy={deliveryBusy} onReport={async (format) => { setDeliveryBusy(true); setError(null); try { setReport(await createAlgorithmReport(runStatus.run_id!, format)); } catch (reason) { setError(messageOf(reason, "实验报告生成失败")); } finally { setDeliveryBusy(false); } }} onExport={async () => { if (!result.best_model) return; setDeliveryBusy(true); setError(null); try { const value = await createModelExport(runStatus.run_id!, result.best_model); setModelExport(value); setPackageManifest(await getModelPackageManifest(value.export_id)); } catch (reason) { setError(messageOf(reason, "模型交付包创建失败")); } finally { setDeliveryBusy(false); } }} onDownload={async () => { if (!modelExport) return; setDeliveryBusy(true); setError(null); try { await downloadModelPackage(runStatus.run_id!, modelExport.export_id, modelExport.file_name); } catch (reason) { setError(messageOf(reason, "模型交付包下载失败，请重试")); } finally { setDeliveryBusy(false); } }} onValidate={async () => { if (!modelExport) return; setDeliveryBusy(true); setError(null); try { setDeploymentValidation(await createDeploymentValidation(modelExport.export_id)); } catch (reason) { setError(messageOf(reason, "部署验证失败")); } finally { setDeliveryBusy(false); } }} onPreview={async () => { if (!modelExport) return; setDeliveryBusy(true); setError(null); try { setCodePreview(await createDeploymentCodePreview(modelExport.export_id, "both")); } catch (reason) { setError(messageOf(reason, "部署代码 Preview 生成失败")); } finally { setDeliveryBusy(false); } }}/> : null}
-      {activeTab === "复现与审计" ? <AuditTab result={result} compileFeedback={runStatus.compile_feedback ?? null} agentContext={agentContext} runId={runStatus.run_id ?? "未生成"} fallbackLogs={runStatus.log_lines} failedModelIds={runStatus.failed_models} modelNames={summary?.model_display_names ?? {}} navigate={navigate} source={experimentSource} presentation={presentation} reproducibility={reproducibility}/> : null}
+      {activeTab === "运行记录与审计" ? <AuditTab result={result} runStatus={runStatus} compileFeedback={runStatus.compile_feedback ?? null} agentContext={agentContext} runId={runStatus.run_id ?? "未生成"} fallbackLogs={runStatus.log_lines} failedModelIds={runStatus.failed_models} modelNames={summary?.model_display_names ?? {}} navigate={navigate} source={experimentSource} presentation={presentation} reproducibility={reproducibility} report={report} modelExport={modelExport} packageManifest={packageManifest} deployment={deploymentValidation} codePreview={codePreview}/> : null}
     </> : !loading ? <EmptyState navigate={navigate}/> : null}
   </section>;
 }
@@ -185,7 +185,7 @@ function ConclusionTab({ analysis, result, metric, modelNames, insights, insight
       <Metric label="实际模型范围" value={result.ranking.map((item) => modelLabel(item.model_id, modelNames)).join("、") || "无成功模型"}/>
       <Metric label="Trial / Round" value={agentContext ? `${agentContext.session.budget_consumption.trials_used} Trial / ${agentContext.session.budget_consumption.rounds_used} Round` : searchBudgetLabel(presentation?.search_budget)}/>
       <Metric label="资源约束" value={resourceSummary(presentation?.resource_constraints)}/>
-    </div><p className="studio-note">这里仅展示结果解释所需口径；完整 Confirmed Plan、字段来源和锁定理由位于“复现与审计”的高级证据。</p></section>
+    </div><p className="studio-note">这里仅展示结果解释所需口径；完整 Confirmed Plan、字段来源和锁定理由位于“运行记录与审计”的高级证据。</p></section>
     {intelligence ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">Experiment Intelligence · {intelligence.rule_set_version}</span><h2>证据化实验结论</h2></div></div>{(["observation", "inference", "recommendation"] as const).map((kind) => <div className="insight-section" key={kind}><h3>{kind === "observation" ? "观察" : kind === "inference" ? "规则推断" : "建议（不会自动执行）"}</h3><ul className="insight-list">{intelligence.statements.filter((item) => item.kind === kind).map((item) => <li key={item.statement_id}><CheckCircle2 size={16}/><span>{item.message}<small>证据：{item.evidence.map((e) => `${e.source.entity_type}:${e.source.entity_id}${e.field ? ` · ${e.field}` : ""}`).join("；")}</small></span></li>)}</ul></div>)}{intelligence.limitations.map((item) => <p className="studio-note" key={item}>{item}</p>)}</section> : null}
     <OptimizationAdvisorCard insights={insights} loading={false} error={insightError}/>
   </div>;
@@ -222,7 +222,7 @@ function EvaluationTab({ runId, result, summary, metric: _metric }: { runId: str
   </div>;
 }
 
-function NoEvaluation() { return <section className="studio-panel empty-state"><AlertTriangle size={26}/><h2>本次实验未生成可评估模型</h2><p>请前往“复现与审计”查看失败原因、Compiler Feedback 和技术日志。</p></section>; }
+function NoEvaluation() { return <section className="studio-panel empty-state"><AlertTriangle size={26}/><h2>本次实验未生成可评估模型</h2><p>请前往“运行记录与审计”查看失败原因、Compiler Feedback 和技术日志。</p></section>; }
 
 function DeliveryTab({ result, runId: _runId, report, modelExport, packageManifest, deployment, codePreview, busy, onReport, onExport, onDownload, onValidate, onPreview }: {
   result: ExperimentRunResult; runId: string; report: AlgorithmReportManifest | null; modelExport: ModelExportRecord | null;
@@ -234,7 +234,7 @@ function DeliveryTab({ result, runId: _runId, report, modelExport, packageManife
   const packageValid = modelExport?.status === "created" && packageManifest?.load_validation_status === "passed";
   const packageState = !modelExport ? (exportAvailable ? "未生成" : "生成失败") : modelExport.status === "missing" ? "文件缺失" : modelExport.status === "failed" ? "生成失败" : packageValid ? "已生成" : "校验失败";
   const packageGuidance = !exportAvailable
-    ? "当前实验没有可交付的最终模型，请前往模型评估或复现与审计查看原因。"
+    ? "当前实验没有可交付的最终模型，请前往模型评估或运行记录与审计查看原因。"
     : !modelExport
       ? "尚未创建模型交付包，请先创建后再下载或进行部署验证。"
       : modelExport.status === "missing"
@@ -242,7 +242,7 @@ function DeliveryTab({ result, runId: _runId, report, modelExport, packageManife
         : modelExport.status === "invalid"
           ? "模型包文件可能被修改或损坏，请重新生成后再下载。"
           : modelExport.status === "failed"
-            ? "模型交付包生成失败，请查看复现与审计中的运行证据。"
+            ? "模型交付包生成失败，请查看运行记录与审计中的运行证据。"
             : packageValid
               ? "模型交付包已准备好，下一步可以下载，或继续进行部署验证。"
               : "模型包当前不可继续交付，请重新生成后再下载。";
@@ -292,35 +292,93 @@ function FlashConstraintResult({ result, modelNames }: { result: ExperimentRunRe
   return <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">设备部署约束</span><h2>Flash 存储检查</h2><p>测量对象为模型推理所需的完整序列化部署对象；超限模型不进入最终排名。</p></div></div><div className="studio-metric-strip"><Metric label="Flash 上限" value={`${report.flash_limit_kb ?? "未记录"} KB`}/><Metric label="检查模型" value={rows.length}/><Metric label="过滤模型" value={rows.filter(([, item]) => item.satisfied === false).length}/></div>{rows.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>模型</th><th>实际 Flash</th><th>限制</th><th>状态</th><th>过滤原因</th></tr></thead><tbody>{rows.map(([modelId, item]) => <tr key={modelId}><td>{modelLabel(modelId, modelNames)}</td><td>{item.actual_flash_kb ?? "未记录"} KB</td><td>{item.limit_kb ?? report.flash_limit_kb ?? "未记录"} KB</td><td>{item.satisfied === false ? "已过滤" : "满足约束"}</td><td>{item.satisfied === false ? `实际 Flash ${item.actual_flash_kb} KB 超过部署限制 ${item.limit_kb ?? report.flash_limit_kb} KB` : "—"}</td></tr>)}</tbody></table></div> : <p className="studio-note">尚未产生可测量的模型部署对象。</p>}</section>;
 }
 
-function AuditTab({ result, compileFeedback, agentContext, runId, fallbackLogs, failedModelIds, modelNames, navigate, source, presentation, reproducibility }: { result: ExperimentRunResult | null; compileFeedback: CompileFeedback | null; agentContext: AgentSessionDetail | null; runId: string; fallbackLogs: string[]; failedModelIds: string[]; modelNames: Record<string, string>; navigate: (page: PageKey) => void; source: ReturnType<typeof useWorkflow>["experimentSource"]; presentation: ResultPresentationContext | undefined; reproducibility: ReproducibilityManifest | null }) {
+function AuditTab({ result, runStatus, compileFeedback, agentContext, runId, fallbackLogs, failedModelIds, modelNames, navigate, source, presentation, reproducibility, report, modelExport, packageManifest, deployment, codePreview }: {
+  result: ExperimentRunResult | null; runStatus: ExperimentRunStatus; compileFeedback: CompileFeedback | null; agentContext: AgentSessionDetail | null; runId: string;
+  fallbackLogs: string[]; failedModelIds: string[]; modelNames: Record<string, string>; navigate: (page: PageKey) => void;
+  source: ReturnType<typeof useWorkflow>["experimentSource"]; presentation: ResultPresentationContext | undefined; reproducibility: ReproducibilityManifest | null;
+  report: AlgorithmReportManifest | null; modelExport: ModelExportRecord | null; packageManifest: ModelPackageManifest | null;
+  deployment: DeploymentValidationArtifact | null; codePreview: DeploymentCodePreview | null;
+}) {
   const logs = result?.logs.length ? result.logs : fallbackLogs;
   const failedModels = result?.failed_models ?? failedModelIds.map((modelId) => ({ model_id: modelId, error: "后端未提供该模型的详细失败原因。" }));
+  const validationReport = result?.metrics._validation as { strategy?: string; fold_count?: number } | undefined;
+  const best = result?.ranking.find((row) => row.model_id === result.best_model) ?? result?.ranking[0] ?? null;
+  const missingEvidence = [
+    !reproducibility?.dataset_sha256 && ["数据指纹", "缺少数据指纹，无法确认当前数据是否与本次实验一致。"],
+    reproducibility?.random_seed === null || reproducibility?.random_seed === undefined ? ["随机种子", "缺少随机种子，后续重新运行时结果可能不完全一致。"] : null,
+    !reproducibility?.split_fingerprint && ["切分指纹", "缺少切分指纹，无法证明训练 / 验证切分与本次实验完全一致。"],
+    !(reproducibility?.confirmed_plan_sha256 && reproducibility?.compiled_yaml_sha256) && ["方案与执行哈希", "缺少方案或执行配置哈希，无法完整核对确认设置与实际执行配置。"]
+  ].filter(Boolean) as string[][];
+  const fieldSourceAndLockAvailable = Boolean(source) && !reproducibility?.limitations.some((item) => /字段来源|锁定/.test(item));
+  const deliveryTimes = [report?.generated_at, modelExport?.created_at, deployment?.created_at, codePreview?.generated_at].filter((value): value is string => Boolean(value)).sort();
+  const deliveryTime = deliveryTimes[deliveryTimes.length - 1] ?? "未生成";
+  const executedModels = compileFeedback?.executed_models.map((item) => item.display_name || modelLabel(item.id, modelNames)) ?? result?.ranking.map((item) => modelLabel(item.model_id, modelNames)) ?? [];
+  const filteredModels = compileFeedback?.filtered_models.map((item) => `${item.display_name || modelLabel(item.id, modelNames)}：${item.reason}`) ?? [];
+  const roundRecords = agentContext?.rounds.map((round) => ({
+    round: round.round_number,
+    best_model: round.candidate_ref ? modelLabel(round.candidate_ref.model_id, modelNames) : "未产生",
+    primary_score: round.candidate_ref?.primary_score ?? null,
+    trials: round.trials_consumed ?? null,
+    decision: round.comparison_result?.reasons.join("；") ?? round.round_objective,
+    stop_reason: round.end_reason
+  })) ?? [];
+  const parameterChanges = agentContext?.candidate_plans.flatMap((plan) => plan.plan_deltas.map((delta) => ({
+    operation: delta.operation_type,
+    model: "target_model_id" in delta ? modelLabel(delta.target_model_id, modelNames) : "未记录",
+    reason: delta.reason
+  }))) ?? [];
+  const completeness = assessRecordCompleteness({
+    runAvailable: Boolean(runId && runStatus),
+    confirmedPlanAvailable: Boolean(source),
+    fieldSourceAndLockAvailable,
+    executionModelsAvailable: executedModels.length > 0,
+    validationAvailable: Boolean(validationReport?.strategy ?? presentation?.validation),
+    runStatusAvailable: Boolean(runStatus.status),
+    logsAvailable: logs.length > 0,
+    bestModelRecordAvailable: runStatus.status === "failed" || Boolean(best),
+    agentRecordAvailable: Boolean(agentContext),
+    keyEvidenceMissingCount: missingEvidence.length
+  });
+  const structuredRuntime = structuredRecordValue(agentContext?.session.budget_consumption.runtime_minutes, logs.length > 0);
+  const structuredFolds = structuredRecordValue(validationReport?.fold_count, logs.length > 0);
+  const structuredTrials = structuredRecordValue(agentContext?.session.budget_consumption.trials_used, logs.length > 0);
+  const sections: RunRecordExport["sections"] = [
+    { title: "实验基本信息", values: { "Run ID": runId, "实验名称": presentation?.experiment_name, "数据集名称": presentation?.dataset_name, "任务类型": presentation?.task_type, "运行状态": runStatus.status, "创建时间": agentContext?.session.created_at ?? runStatus.confirmed_at, "运行耗时（分钟）": structuredRuntime } },
+    { title: "用户确认的实验设置", values: { Target: presentation?.target, Group: presentation?.group, "Feature 范围": reproducibility?.experiment_plan?.feature_policy ?? "见高级证据", Metric: presentation?.metric, Validation: presentation?.validation, "模型候选范围": presentation?.model_ids.map((id) => modelLabel(id, modelNames)), "Trial / Round 预算": agentContext ? `${agentContext.session.authorization.budget_grant.max_total_trials} Trial / ${agentContext.session.authorization.budget_grant.max_rounds} Round` : presentation?.search_budget, "Flash / RAM 约束": resourceSummary(presentation?.resource_constraints), "优化目标模板": agentContext?.session.goal.optimization_template ?? "未关联 Agent 记录" } },
+    { title: "系统实际执行情况", values: { "实际 Validation": validationReport?.strategy ?? presentation?.validation, "实际 Fold 数": structuredFolds, "实际执行模型": executedModels, "被过滤模型": filteredModels, "失败模型": failedModels.map((item) => `${modelLabel(item.model_id, modelNames)}：${item.error}`), "实际 Trial 数": structuredTrials, "Compiler 调整": compileFeedback?.validation_adjustments ?? [], "运行日志摘要": logs.slice(-5) } },
+    { title: "Agent 优化记录", values: { "Round 数": agentContext?.rounds.length ?? 0, "每轮记录": roundRecords, "参数调整": parameterChanges, "Trial 分配": parameterChanges.filter((item) => item.operation === "allocate_model_trials"), "多目标判断": agentContext?.pareto_summary ?? "未记录", "停止原因": agentContext?.session.stop_resolution?.primary_reason ?? "未关联 Agent 记录" } },
+    { title: "最佳模型记录", values: { "最佳模型名称": best ? modelLabel(best.model_id, modelNames) : "未产生", "主指标分数": best?.score, best_params: best?.best_params, "模型大小": modelExport ? `${modelExport.file_size_kb} KB` : "未生成交付包", "Feature schema 状态": packageManifest?.features.length ? "已记录" : "未记录", "Label mapping 状态": packageManifest && Object.keys(packageManifest.label_mapping).length ? "已记录" : "未记录", "阈值 / 类别权重": best?.best_params ? Object.fromEntries(Object.entries(best.best_params).filter(([key]) => /threshold|class_weight/i.test(key))) : {} } },
+    { title: "实验交付记录", values: { "实验报告状态": report ? "已生成" : "未生成", "模型交付包状态": deliveryRecordStatus(modelExport), "部署验证状态": deployment ? "已生成" : "未生成", "部署代码 Preview 状态": codePreview ? "已生成" : "未生成", "最近生成时间": deliveryTime } },
+    { title: "关键限制说明", values: { "记录完整度": completeness.status, "完整度说明": completeness.reasons, "缺失项影响": missingEvidence.map((item) => `${item[0]}：${item[1]}`), "其他限制": reproducibility?.limitations ?? [] } },
+    { title: "高级证据摘要", values: { "Confirmed Plan": source ? "已记录" : "未记录", "Manifest": reproducibility ? "已记录" : "未记录", "Compile Feedback": compileFeedback ? "已记录" : "未记录", "Agent Action 事件数": agentContext?.actions.length ?? 0, "Lineage 事件数": agentContext?.lineage.length ?? 0, "技术日志条数": logs.length } }
+  ];
+  const exportRecord: RunRecordExport = { schema_version: "1.0", record_type: "experiment_run_record", exported_at: new Date().toISOString(), sections };
   return <div className="result-tab-stack">
     {!result ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">失败摘要</span><h2>实验未生成可评估结果</h2></div></div><div className="studio-metric-strip"><Metric label="运行编号" value={runId}/><Metric label="失败模型" value={failedModels.length}/></div><p className="studio-note">请先根据下方运行记录检查失败原因；修改方案需要返回详细方案或实验设计。</p><div className="studio-actions"><button className="secondary-button" type="button" onClick={() => navigate("run")}>返回运行页</button><button className="secondary-button" type="button" onClick={() => navigate("plan")}>返回详细方案</button></div></section> : null}
-    {agentContext ? <AgentRunContextCard detail={agentContext} runId={runId}/> : null}
-    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">可信度与复现摘要</span><h2>复现证据状态</h2></div><span className={`studio-status-pill ${reproducibility?.evidence_status === "complete" ? "success" : "warning"}`}>{reproducibility?.evidence_status === "complete" ? "完整" : "证据不足"}</span></div><div className="studio-metric-strip">
-      <Metric label="Plan ID / Revision" value={source ? `${source.plan_id} / ${source.revision}` : "未保存"}/>
-      <Metric label="Dataset Hash" value={evidenceState(reproducibility?.dataset_sha256)}/>
-      <Metric label="Plan / YAML Hash" value={reproducibility?.confirmed_plan_sha256 && reproducibility?.compiled_yaml_sha256 ? "已记录" : "缺失"}/>
-      <Metric label="Random Seed" value={evidenceState(reproducibility?.random_seed)}/>
-      <Metric label="Split Fingerprint" value={evidenceState(reproducibility?.split_fingerprint)}/>
-      <Metric label="Validation / Group" value={`${validationLabel(presentation?.validation)} / ${presentation?.group ?? "未设置"}`}/>
-      <Metric label="Stop Reason" value={agentContext?.session.stop_resolution?.primary_reason ?? (result?.status === "failed" ? "执行失败" : "非 Agent Run")}/>
-      <Metric label="失败 / 过滤 / 调整" value={`${failedModels.length} / ${compileFeedback?.filtered_models.length ?? 0} / ${compileFeedback?.validation_adjustments.length ?? 0}`}/>
-    </div>{reproducibility?.limitations.map((item) => <div className="studio-alert warning" key={item}>{item}</div>)}</section>
-    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">编译与执行</span><h2>执行一致性</h2></div></div>
-      {compileFeedback ? <div className="studio-metric-strip"><Metric label="方案模型数" value={compileFeedback.recommended_models.length}/><Metric label="实际执行模型数" value={compileFeedback.executed_models.length}/><Metric label="过滤模型数" value={compileFeedback.filtered_models.length}/><Metric label="验证调整数" value={compileFeedback.validation_adjustments.length}/></div> : <p className="studio-note">该历史实验未保存编译反馈。</p>}
+    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">Experiment Run Record</span><h2>运行记录总览</h2><p>汇总用户确认设置、系统实际执行、Agent 优化、最终模型与交付物状态。</p></div><div className="studio-actions"><button className="secondary-button" type="button" onClick={() => downloadRunRecord(runId, "markdown", exportRecord)}>下载运行记录 Markdown</button><button className="secondary-button" type="button" onClick={() => downloadRunRecord(runId, "json", exportRecord)}>下载运行记录 JSON</button></div></div></section>
+    {sections.slice(0, 6).map((section) => <section className="studio-panel" key={section.title}><h2>{section.title}</h2><div className="studio-metric-strip">{Object.entries(section.values).map(([label, value]) => <Metric key={label} label={label} value={displayAuditValue(value)}/>)}</div></section>)}
+    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">审计证据</span><h2>记录完整度</h2></div><span className={`studio-status-pill ${completeness.status === "完整" ? "success" : "warning"}`}>{completeness.status}</span></div>
+      {completeness.reasons.map((reason) => <div className="studio-alert warning" key={reason}>{reason}</div>)}
+      {missingEvidence.length ? missingEvidence.map(([field, impact]) => <div className="studio-alert warning" key={field}><strong>{field}缺失：</strong>{impact}</div>) : <p className="studio-note">关键运行证据均已记录。</p>}
+      {reproducibility?.limitations.map((item) => <div className="studio-alert warning" key={item}>{item}</div>)}
     </section>
+    <p className="studio-note">为避免误导，页面只把结构化字段作为正式运行记录；日志信息仅作为高级排查证据。</p>
     {compileFeedback?.validation_adjustments.length ? <section className="studio-panel"><h2>验证策略差异</h2><div className="audit-difference-list">{compileFeedback.validation_adjustments.map((item) => <AuditDifference key={item.field} label={item.field === "validation.strategy" ? "验证策略" : "分组字段"} planned={validationLabel(item.original_value)} actual={validationLabel(item.compiled_value)} reason={item.reason} impact="数据划分方法发生变化，可能改变评估语义和结果可比性。" advice="涉及主体隔离时请停止使用该结果，并返回实验设计选择可真实执行的分组验证。" />)}</div></section> : null}
     {compileFeedback?.filtered_models.length ? <section className="studio-panel"><h2>模型过滤差异</h2><div className="audit-difference-list">{compileFeedback.filtered_models.map((item) => <AuditDifference key={item.id} label={item.display_name || modelLabel(item.id, modelNames)} planned="计划执行" actual="未执行" reason={item.reason} impact="实际模型比较范围缩小，最佳模型只从剩余模型中产生。" advice="确认剩余模型满足实验目的；否则调整依赖、资源约束或模型范围后重新运行。" />)}</div></section> : null}
     {failedModels.length ? <section className="studio-panel"><h2>失败模型</h2><ul className="insight-list warning-list">{failedModels.map((item) => { const error = describeTechnicalMessage(item.error, "该模型训练未完成，请查看技术日志或重新运行实验。"); return <li key={item.model_id}><AlertTriangle size={16}/><span><strong>{modelLabel(item.model_id, modelNames)}</strong>：{error.message}{error.nextStep ? ` 下一步：${error.nextStep}` : ""}</span></li>; })}</ul></section> : null}
-    <details className="studio-panel audit-raw-logs"><summary><FileText size={18}/>高级证据：Confirmed Plan、Manifest、Compiler 与完整日志</summary>{source ? <ExperimentSourceCard source={source}/> : <p className="studio-note">该历史实验没有保存 Confirmed Plan。</p>}<h3>Compile Feedback JSON</h3><pre className="studio-log-block">{compileFeedback ? JSON.stringify(compileFeedback, null, 2) : "未保存"}</pre><h3>Manifest JSON</h3><pre className="studio-log-block">{reproducibility ? JSON.stringify(reproducibility, null, 2) : "未保存"}</pre><h3>完整技术日志（{logs.length} 条）</h3><pre className="studio-log-block">{logs.length ? logs.join("\n") : "该实验没有保存运行日志。"}</pre></details>
+    <details className="studio-panel audit-raw-logs"><summary><FileText size={18}/>高级证据（技术排查）</summary>{source ? <ExperimentSourceCard source={source}/> : <p className="studio-note">该历史实验没有保存 Confirmed Plan。</p>}<h3>Compile Feedback JSON</h3><pre className="studio-log-block">{compileFeedback ? JSON.stringify(compileFeedback, null, 2) : "未保存"}</pre><h3>Manifest JSON</h3><pre className="studio-log-block">{reproducibility ? JSON.stringify(reproducibility, null, 2) : "未保存"}</pre><h3>Agent Action 原始事件</h3><pre className="studio-log-block">{agentContext ? JSON.stringify(agentContext.actions, null, 2) : "未保存"}</pre><h3>Lineage 原始事件</h3><pre className="studio-log-block">{agentContext ? JSON.stringify(agentContext.lineage, null, 2) : "未保存"}</pre><h3>完整技术日志（{logs.length} 条）</h3><pre className="studio-log-block">{logs.length ? logs.join("\n") : "该实验没有保存运行日志。"}</pre><h3>依赖环境与完整 hash</h3><pre className="studio-log-block">{reproducibility ? JSON.stringify({ runtime_environment: reproducibility.runtime_environment, dataset_sha256: reproducibility.dataset_sha256, confirmed_plan_sha256: reproducibility.confirmed_plan_sha256, compiled_yaml_sha256: reproducibility.compiled_yaml_sha256, split_fingerprint: reproducibility.split_fingerprint }, null, 2) : "未保存"}</pre><h3>交付编号与文件清单</h3><pre className="studio-log-block">{JSON.stringify({ package_id: modelExport?.package_id, export_id: modelExport?.export_id, preview_id: codePreview?.preview_id, checksum: modelExport?.checksum, files: packageManifest?.files ?? codePreview?.files ?? [] }, null, 2)}</pre></details>
   </div>;
+}
+function displayAuditValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "未记录";
+  if (Array.isArray(value)) return value.length ? value.map(displayAuditValue).join("；") : "无";
+  if (typeof value === "object") return Object.keys(value as object).length ? JSON.stringify(value) : "无";
+  return String(value);
 }
 function AuditDifference({ label, planned, actual, reason, impact, advice }: { label: string; planned: string; actual: string; reason: string; impact: string; advice: string }) { return <article><strong>{label}</strong><span><b>方案值</b>{planned}</span><span><b>实际执行值</b>{actual}</span><p><b>调整原因</b>{reason}</p><p><b>影响</b>{impact}</p><p><b>建议操作</b>{advice}</p></article>; }
 
 function EmptyState({ navigate, failed = false }: { navigate: (page: PageKey) => void; failed?: boolean }) {
-  return <section className="studio-panel empty-state"><FileText size={28}/><h2>{failed ? "实验执行失败" : "还没有可查看的实验结果"}</h2><p>{failed ? "请在复现与审计中查看失败原因。" : "请先完成实验方案确认并运行实验。"}</p><button className="primary-button" type="button" onClick={() => navigate("feature")}>返回实验设计</button></section>;
+  return <section className="studio-panel empty-state"><FileText size={28}/><h2>{failed ? "实验执行失败" : "还没有可查看的实验结果"}</h2><p>{failed ? "请在运行记录与审计中查看失败原因。" : "请先完成实验方案确认并运行实验。"}</p><button className="primary-button" type="button" onClick={() => navigate("feature")}>返回实验设计</button></section>;
 }
 
 function Metric({ label, value }: { label: string; value: string | number }) { return <div className="studio-metric"><span>{label}</span><strong>{value}</strong></div>; }
@@ -329,7 +387,6 @@ function numericScores(value: unknown) { return Array.isArray(value) ? value.fil
 function foldStats(value: unknown) { const scores = numericScores(value); if (!scores.length) return { mean: null, std: null }; const mean = scores.reduce((sum, item) => sum + item, 0) / scores.length; const std = Math.sqrt(scores.reduce((sum, item) => sum + (item - mean) ** 2, 0) / scores.length); return { mean, std }; }
 function recommendationLabel(value: AnalysisReport["recommendation"]) { return ({ save_model: "建议保存模型", accept_with_warning: "满足性能要求，但需关注风险", optimize: "建议继续优化", review_risk: "建议先复核风险", no_valid_model: "暂无有效模型" } as Record<string, string>)[value]; }
 function resourceSummary(value?: Record<string, unknown>) { if (!value || !Object.keys(value).length) return "未记录"; const flash = value.flash_limit_enabled ? `Flash ${value.flash_limit_kb ?? "?"} KB` : "Flash 未限制"; return `${flash}；RAM ${value.ram_limit_enabled ? `${value.ram_limit_kb ?? "?"} KB` : "未启用"}`; }
-function evidenceState(value: unknown) { return value === null || value === undefined || value === "" ? "缺失" : "已记录"; }
 function measurementLabel(value: { status: string; value?: number | null; unit?: string | null }) {
   if (value.status === "measured" || value.status === "estimated") return `${value.value ?? "-"} ${value.unit ?? ""} · ${value.status === "measured" ? "已测量" : "估算"}`;
   return ({ unsupported: "不支持 / 证据不足", evidence_insufficient: "证据不足", target_device_validation_required: "目标设备待验证", not_comparable: "不可比较" } as Record<string, string>)[value.status] ?? "证据不足";
