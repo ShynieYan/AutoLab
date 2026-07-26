@@ -55,6 +55,11 @@ class AgentService:
 
     def create_session(self, request: AgentSessionCreateRequest) -> AgentSession:
         persisted = self.plans.get_latest_record(request.confirmed_plan_id)
+        if persisted.status != "confirmed":
+            raise AgentServiceError(
+                "PLAN_ALREADY_USED",
+                "当前实验已进入运行阶段，已确认方案不可修改。请基于当前实验创建新的实验草案。",
+            )
         confirmed = persisted.to_confirmed_plan()
         if confirmed is None:
             raise AgentServiceError("CONFIRMED_PLAN_REQUIRED", "自主优化必须基于已确认的实验方案。")
@@ -158,6 +163,11 @@ class AgentService:
             )
             return self.detail(session_id)
         if session.status != "running": raise AgentServiceError("SESSION_NOT_RUNNING", "Session当前不能执行Round。")
+        persisted_plan = self.plans.get_latest_record(session.confirmed_plan_id)
+        if persisted_plan.status == "confirmed":
+            self.plans.transition_status(
+                persisted_plan.plan_id, persisted_plan.revision, "confirmed", "running"
+            )
         existing = self.rounds.list_session(session_id)
         ready = existing[-1] if existing and existing[-1].status == "ready" and existing[-1].run_id is None else None
         if ready is not None:

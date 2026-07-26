@@ -15,9 +15,10 @@ type Props = {
   agentDraft: AgentOptimizationDraft;
   onBack: () => void;
   onConfirm: () => void;
+  readOnly?: boolean;
 };
 
-export function PlanProposalPanel({ preview, revision, confirmedPlan, confirming, error, executionMode, agentDraft, onBack, onConfirm }: Props) {
+export function PlanProposalPanel({ preview, revision, confirmedPlan, confirming, error, executionMode, agentDraft, onBack, onConfirm, readOnly = false }: Props) {
   const capability = preview.capability_check;
   const canConfirm = preview.constraint_valid && Boolean(capability?.can_confirm);
   return (
@@ -35,8 +36,8 @@ export function PlanProposalPanel({ preview, revision, confirmedPlan, confirming
 
       {preview.issues.length ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">方案问题</span><h2>需要处理的配置问题</h2></div></div><ul className="proposal-issue-list">{preview.issues.map((issue) => <li key={`${issue.field}-${issue.code}`}><AlertTriangle size={16}/><span><strong>{issue.field}</strong>{issue.message}</span></li>)}</ul></section> : null}
       {error ? <div className="studio-alert danger" role="alert">{error}</div> : null}
-      {!confirmedPlan ? <section className="studio-panel confirmation-note"><Lock size={20}/><div><strong>确认生成不可变实验方案</strong><p>本阶段不会启动训练。修改评价指标、验证方式、目标变量等任一字段后，当前版本会失效并生成新的方案版本。</p></div></section> : null}
-      {!confirmedPlan ? <div className="studio-actions split"><button className="secondary-button" type="button" onClick={onBack}><PencilLine size={15}/>返回修改设置</button><button className="primary-button large" type="button" disabled={!canConfirm || confirming} onClick={onConfirm}>{confirming ? "正在确认..." : "确认实验方案"}</button></div> : null}
+      {!confirmedPlan && !readOnly ? <section className="studio-panel confirmation-note"><Lock size={20}/><div><strong>确认生成不可变实验方案</strong><p>本阶段不会启动训练。修改评价指标、验证方式、目标变量等任一字段后，当前版本会失效并生成新的方案版本。</p></div></section> : null}
+      {!confirmedPlan && !readOnly ? <div className="studio-actions split"><button className="secondary-button" type="button" onClick={onBack}><PencilLine size={15}/>返回修改设置</button><button className="primary-button large" type="button" disabled={!canConfirm || confirming} onClick={onConfirm}>{confirming ? "正在确认..." : "确认实验方案"}</button></div> : null}
     </div>
   );
 }

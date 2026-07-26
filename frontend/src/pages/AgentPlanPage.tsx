@@ -1,25 +1,27 @@
 import { useEffect, useState } from "react";
 
 import type { PageKey } from "../app/App";
-import { authorizeAgentSession, confirmSetupPlan, createAgentSession, getAgentSession, startConfirmedPlanRun } from "../api/client";
+import { authorizeAgentSession, confirmSetupPlan, createAgentSession, createDraftFromHistory, getAgentSession, startConfirmedPlanRun } from "../api/client";
 import { buildAgentSessionPayload, validateAgentDraft } from "../components/agent/agentSetupDraft";
 import { ExperimentLaunchPanel } from "../components/setup/ExperimentLaunchPanel";
 import { canStartConfirmedPlan, executionStatusFromAgentSession } from "../components/setup/experimentLaunchState";
 import { PlanProposalPanel } from "../components/setup/PlanProposalPanel";
 import { StepPills } from "../components/StepPills";
-import { invalidatePlan } from "../stores/setupSession";
+import { createSetupSession, invalidatePlan } from "../stores/setupSession";
+import { experimentLockedMessage, isExperimentLocked } from "../stores/experimentLock";
 import { useWorkflow } from "../stores/useWorkflow";
 import { workflowStore } from "../stores/workflowStore";
 import type { ExperimentDraft } from "../types/p0";
 
 export function AgentPlanPage({ navigate }: { navigate: (page: PageKey) => void }) {
-  const { setupSession } = useWorkflow();
+  const { setupSession, runStatus, result } = useWorkflow();
   const [confirming, setConfirming] = useState(false);
   const [starting, setStarting] = useState(false);
   const [syncingAgentState, setSyncingAgentState] = useState(false);
   const [agentStateUnavailable, setAgentStateUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const session = setupSession;
+  const isReadOnly = isExperimentLocked(session, runStatus, Boolean(result));
 
   useEffect(() => {
     if (!session?.confirmedPlanId || session.executionMode !== "agent_optimization") return;
@@ -56,7 +58,7 @@ export function AgentPlanPage({ navigate }: { navigate: (page: PageKey) => void 
   if (!session?.planPreview) return <section className="studio-page"><StepPills current="plan" navigate={navigate}/><header className="studio-page-header"><span className="studio-kicker">详细方案</span><h1>尚未生成实验方案</h1><p>请先完成结构化表格实验的数据分析与实验设置。</p></header><button className="primary-button" onClick={() => navigate("feature")}>进入实验设计</button></section>;
 
   async function confirm() {
-    if (!session?.planId || !session.planPreview) return;
+    if (!session?.planId || !session.planPreview || isReadOnly) return;
     setConfirming(true); setError(null);
     try {
       const confirmed = await confirmSetupPlan(session.planId, session.planRevision);
@@ -114,7 +116,34 @@ export function AgentPlanPage({ navigate }: { navigate: (page: PageKey) => void 
     } catch (value) { setError(message(value)); } finally { setStarting(false); }
   }
 
-  return <section className="studio-page plan-studio-page"><StepPills current="plan" navigate={navigate}/><header className="studio-page-header"><span className="studio-kicker">详细方案</span><h1>检查并确认实验方案</h1><p>核对最终执行内容、设计依据和执行检查后确认方案；确认不会立即启动运行。</p></header><PlanProposalPanel preview={session.planPreview} revision={session.planRevision} confirmedPlan={session.confirmedPlan} confirming={confirming} error={error} executionMode={session.executionMode} agentDraft={session.agentOptimizationDraft} onBack={() => { workflowStore.setSetupSession({ ...invalidatePlan(session), currentStage: "settings" }); navigate("feature"); }} onConfirm={() => void confirm()}/>{session.confirmedPlan ? <ExperimentLaunchPanel confirmedPlan={session.confirmedPlan} executionMode={session.executionMode} executionStatus={session.executionStatus} starting={starting} syncing={syncingAgentState} stateUnavailable={agentStateUnavailable} onStart={() => void runOnce()} onOptimize={() => void startOptimization()} onViewRun={() => navigate("run")} onViewResults={() => navigate("results")}/> : null}</section>;
+  async function createNewDraft() {
+    if (!session?.runId) {
+      workflowStore.reset();
+      navigate("home");
+      return;
+    }
+    setStarting(true); setError(null);
+    try {
+      const response = await createDraftFromHistory(session.runId);
+      const next = {
+        ...createSetupSession(response.dataset, response.review),
+        controlMode: response.preview.control_mode,
+        fieldDecisions: response.preview.decisions,
+        planPreview: response.preview,
+        planId: response.preview.plan_id,
+        planRevision: response.preview.revision,
+        planStatus: response.preview.status,
+        capabilityCheck: response.preview.capability_check,
+        confirmationStatus: "ready" as const,
+        currentStage: "settings" as const,
+      };
+      workflowStore.setDataset(response.dataset);
+      workflowStore.setSetupSession(next);
+      navigate("feature");
+    } catch (value) { setError(message(value)); } finally { setStarting(false); }
+  }
+
+  return <section className="studio-page plan-studio-page"><StepPills current="plan" navigate={navigate}/><header className="studio-page-header"><span className="studio-kicker">详细方案</span><h1>检查并确认实验方案</h1><p>核对最终执行内容、设计依据和执行检查后确认方案；确认不会立即启动运行。</p></header>{isReadOnly ? <div className="studio-alert warning" role="status"><div><strong>方案已锁定为只读</strong><p>{experimentLockedMessage}</p><div className="studio-actions"><button className="primary-button" type="button" disabled={starting} onClick={() => void createNewDraft()}>{session.runId ? "基于当前方案创建新实验" : "返回实验中心创建新任务"}</button><button className="secondary-button" type="button" onClick={() => navigate("results")}>查看结果与复现证据</button></div></div></div> : null}<PlanProposalPanel preview={session.planPreview} revision={session.planRevision} confirmedPlan={session.confirmedPlan} confirming={confirming} error={error} executionMode={session.executionMode} agentDraft={session.agentOptimizationDraft} readOnly={isReadOnly} onBack={() => { if (!isReadOnly) { workflowStore.setSetupSession({ ...invalidatePlan(session), currentStage: "settings" }); navigate("feature"); } }} onConfirm={() => void confirm()}/>{session.confirmedPlan && !isReadOnly ? <ExperimentLaunchPanel confirmedPlan={session.confirmedPlan} executionMode={session.executionMode} executionStatus={session.executionStatus} starting={starting} syncing={syncingAgentState} stateUnavailable={agentStateUnavailable} onStart={() => void runOnce()} onOptimize={() => void startOptimization()} onViewRun={() => navigate("run")} onViewResults={() => navigate("results")}/> : null}</section>;
 }
 
 function message(value: unknown) { return value instanceof Error ? value.message : "操作失败，请重试。"; }

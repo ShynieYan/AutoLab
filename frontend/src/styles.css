@@ -4077,3 +4077,20 @@ code {
 .agent-final-output .final-output-grid .secondary-button {
   display: none;
 }
+.setup-readonly-fieldset {
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0;
+}
+
+.setup-readonly-fieldset:disabled {
+  opacity: 0.78;
+}
+
+.setup-readonly-fieldset:disabled input,
+.setup-readonly-fieldset:disabled select,
+.setup-readonly-fieldset:disabled textarea,
+.setup-readonly-fieldset:disabled button {
+  cursor: not-allowed;
+}

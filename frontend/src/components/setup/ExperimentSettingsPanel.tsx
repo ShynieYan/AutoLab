@@ -32,6 +32,7 @@ type Props = {
   onAgentDraft: (value: AgentOptimizationDraft) => void;
   onExperimentName: (value: string) => void;
   onGenerate: () => void;
+  readOnly?: boolean;
 };
 
 export function ExperimentSettingsPanel(props: Props) {
@@ -51,6 +52,7 @@ export function ExperimentSettingsPanel(props: Props) {
     onAgentDraft,
     onExperimentName,
     onGenerate,
+    readOnly = false,
   } = props;
   const [models, setModels] = useState<ModelCapability[]>([]);
   const [modelError, setModelError] = useState<string | null>(null);
@@ -157,6 +159,7 @@ export function ExperimentSettingsPanel(props: Props) {
     );
 
   return (
+    <fieldset className="setup-readonly-fieldset" disabled={readOnly} aria-disabled={readOnly}>
     <div className="setup-v2-stack">
       <section className="studio-panel semantic-panel">
         <div className="studio-section-heading">
@@ -608,13 +611,14 @@ export function ExperimentSettingsPanel(props: Props) {
         <button
           className="primary-button large"
           type="button"
-          disabled={loading}
+          disabled={loading || readOnly}
           onClick={onGenerate}
         >
           {loading ? "正在生成实验方案…" : "生成详细方案"}
         </button>
       </div>
     </div>
+    </fieldset>
   );
 }
 

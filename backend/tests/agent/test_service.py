@@ -130,13 +130,15 @@ def test_goal_target_and_runtime_budget_stop_before_another_round(tmp_path, monk
     assert len(detail.rounds) == 1
     assert detail.session.stop_resolution.primary_reason == "goal_achieved"
 
+    runtime_service, _runtime_runs, runtime_confirmed, runtime_request = context(tmp_path / "runtime")
     runtime_goal = ExperimentGoal(
-        dataset_ref=request.goal.dataset_ref,
-        objectives=[GoalObjective(objective_id="primary", metric=confirmed.experiment_plan.metric.primary, operator="maximize", priority="primary", reason="持续优化")],
+        dataset_ref=runtime_request.goal.dataset_ref,
+        objectives=[GoalObjective(objective_id="primary", metric=runtime_confirmed.experiment_plan.metric.primary, operator="maximize", priority="primary", reason="持续优化")],
     )
-    runtime_request = AgentSessionCreateRequest(confirmed_plan_id=confirmed.plan_id, goal=runtime_goal, budget=request.budget)
-    runtime_session = service.create_session(runtime_request)
-    runtime_detail = service.run_multi_round(runtime_session.session_id)
+    runtime_request = AgentSessionCreateRequest(confirmed_plan_id=runtime_confirmed.plan_id, goal=runtime_goal, budget=request.budget)
+    runtime_session = runtime_service.create_session(runtime_request)
+    monkeypatch.setattr("app.agent.service.start_run", fake_start)
+    runtime_detail = runtime_service.run_multi_round(runtime_session.session_id)
     assert len(runtime_detail.rounds) == 1
     assert runtime_detail.session.stop_resolution.primary_reason == "budget_exhausted"
 

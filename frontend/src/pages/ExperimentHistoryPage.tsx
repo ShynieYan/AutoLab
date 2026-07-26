@@ -31,7 +31,15 @@ export function ExperimentHistoryPage({ openExperiment }: Props) {
     } catch (reason) { setError(reason instanceof Error ? reason.message : "实验中心加载失败"); }
     finally { setLoading(false); }
   }
-  useEffect(() => { void load(1); }, []);
+  useEffect(() => { void load(1); }, [status]);
+  useEffect(() => {
+    const syncStatusFromLocation = () => {
+      setStatus(new URLSearchParams(globalThis.location.search).get("status") ?? "");
+      setPage(1);
+    };
+    globalThis.addEventListener("autolab:history-filter", syncStatusFromLocation);
+    return () => globalThis.removeEventListener("autolab:history-filter", syncStatusFromLocation);
+  }, []);
 
   function toggle(runId: string) { setSelected((current) => current.includes(runId) ? current.filter((item) => item !== runId) : current.length < 2 ? [...current, runId] : [current[1], runId]); }
   async function compare() {
@@ -48,7 +56,6 @@ export function ExperimentHistoryPage({ openExperiment }: Props) {
       <div className="studio-section-heading"><div><span className="studio-kicker">实验清单</span><h2>全部实验</h2></div><span className="studio-status-pill">共 {total} 项</span></div>
       <form className="history-filter-bar" onSubmit={(event) => { event.preventDefault(); void load(1); }}>
         <input aria-label="搜索实验" placeholder="搜索实验名称、数据集或 Run ID" value={query} onChange={(event) => setQuery(event.target.value)} />
-        <select aria-label="状态筛选" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">全部状态</option><option value="running">进行中</option><option value="completed">已完成</option><option value="failed">失败</option></select>
         <select aria-label="控制方式筛选" value={controlMode} onChange={(event) => setControlMode(event.target.value)}><option value="">全部控制方式</option><option value="agent">自主优化实验</option><option value="hybrid">AI 辅助设计</option><option value="expert">专家设计</option></select>
         <select aria-label="排序" value={sort} onChange={(event) => setSort(event.target.value)}><option value="created_desc">时间从新到旧</option><option value="created_asc">时间从旧到新</option></select>
         <button className="primary-button" type="submit">查询</button>
@@ -58,7 +65,7 @@ export function ExperimentHistoryPage({ openExperiment }: Props) {
         <td><input type="checkbox" aria-label={`选择 ${item.experiment_name}`} checked={selected.includes(item.run_id)} disabled={item.status.toLowerCase() !== "completed"} onChange={() => toggle(item.run_id)} /></td>
         <td><strong>{item.experiment_name}</strong><small className="table-subline">{item.run_id}</small></td><td>{item.dataset_name ?? item.dataset_id ?? "未记录"}</td><td><Status value={item.status} /></td>
         <td>{item.best_model_display_name ?? item.best_model ?? "尚未产生"}<small className="table-subline">{item.metric ?? "指标未记录"}: {typeof item.best_score === "number" ? item.best_score.toFixed(4) : "-"}</small></td>
-        <td>{controlLabel(item.control_mode)}</td><td>{new Date(item.created_time).toLocaleString()}</td><td><div className="history-row-actions"><button onClick={() => openExperiment(item.run_id, "overview")}>查看详情</button><button disabled={item.status.toLowerCase() !== "completed" || !item.artifact_available} aria-describedby={!item.artifact_available ? `result-reason-${item.run_id}` : undefined} onClick={() => openExperiment(item.run_id, "results")}>查看结果 <ArrowRight size={14} /></button></div>{!item.artifact_available ? <small id={`result-reason-${item.run_id}`} className="disabled-reason">尚未生成评估结果</small> : null}</td>
+        <td>{controlLabel(item.control_mode)}</td><td>{new Date(item.created_time).toLocaleString()}</td><td><div className="history-row-actions"><button onClick={() => openExperiment(item.run_id, item.status.toLowerCase() === "failed" ? "audit" : "results")}>{historyActionLabel(item.status)} <ArrowRight size={14} /></button></div></td>
       </tr>)}</tbody></table></div> : <section className="history-empty"><h3>没有符合条件的实验</h3><p>调整筛选条件，或从左侧“新建结构化表格实验”开始。</p></section>}
       <div className="pagination"><button className="secondary-button" disabled={page <= 1} onClick={() => void load(page - 1)}>上一页</button><span>{page} / {pageCount}</span><button className="secondary-button" disabled={page >= pageCount} onClick={() => void load(page + 1)}>下一页</button></div>
     </section>
@@ -70,3 +77,10 @@ function Status({ value }: { value: string }) { const key = value.toLowerCase();
 function Fact({ label, value }: { label: string; value: string | number }) { return <div className="detail-fact"><span>{label}</span><strong>{value}</strong></div>; }
 function HistorySkeleton() { return <div className="history-skeleton" aria-label="正在加载实验列表">{[1, 2, 3, 4].map((item) => <span key={item} />)}</div>; }
 function controlLabel(value: string | null) { return ({ ai_auto: "自主优化", hybrid: "AI 辅助设计", expert: "专家设计" } as Record<string, string>)[value ?? ""] ?? "未记录"; }
+function historyActionLabel(value: string) {
+  const status = value.toLowerCase();
+  if (status === "completed") return "查看结果";
+  if (status === "failed") return "查看失败详情";
+  if (status === "running" || status === "queued") return "查看运行";
+  return "打开实验";
+}

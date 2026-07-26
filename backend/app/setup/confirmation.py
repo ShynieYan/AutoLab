@@ -29,6 +29,9 @@ class PlanConfirmationError(ValueError):
         self.status_code = status_code
 
 
+PLAN_LOCKED_MESSAGE = "当前实验已进入运行阶段，已确认方案不可修改。请基于当前实验创建新的实验草案。"
+
+
 def check_execution_capability(plan) -> CapabilityCheck:
     checked_at = datetime.now(timezone.utc)
     validation = validate_plan(plan)
@@ -233,6 +236,8 @@ class ConfirmedPlanStore:
         if latest is None and request.plan_id is not None:
             raise PlanConfirmationError("PLAN_NOT_FOUND", "指定的实验方案不存在。", 404)
         if latest is not None:
+            if latest.status in {"running", "completed", "failed"}:
+                raise PlanConfirmationError("PLAN_LOCKED_AFTER_RUN", PLAN_LOCKED_MESSAGE)
             if request.previous_revision != latest.revision:
                 raise PlanConfirmationError(
                     "PLAN_REVISION_CONFLICT",
@@ -269,6 +274,8 @@ class ConfirmedPlanStore:
             raise PlanConfirmationError("PLAN_STALE", "该实验方案已失效，请确认最新版本。")
         if record.status == "expired":
             raise PlanConfirmationError("PLAN_EXPIRED", "该实验方案已过期，请重新生成。")
+        if record.status in {"running", "completed", "failed"}:
+            raise PlanConfirmationError("PLAN_LOCKED_AFTER_RUN", PLAN_LOCKED_MESSAGE)
         if record.status not in {"draft", "confirmed"}:
             raise PlanConfirmationError("PLAN_STATUS_INVALID", "当前方案状态不允许再次确认。")
 

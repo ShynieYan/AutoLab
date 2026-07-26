@@ -37,6 +37,27 @@ def test_plan_confirmation_creates_immutable_confirmed_snapshot(store) -> None:
     assert store.get_latest(preview.plan_id).status == "confirmed"
 
 
+def test_running_plan_cannot_be_revised_or_confirmed_again(store) -> None:
+    preview = register(store)
+    store.confirm(preview.plan_id, PlanConfirmRequest(revision=preview.revision))
+    store.update_status(preview.plan_id, preview.revision, "running")
+
+    request = make_request("ai_auto")
+    request.plan_id = preview.plan_id
+    request.previous_revision = preview.revision
+    summary = make_classification_summary()
+    next_preview = build_plan_preview_v2(summary, request)
+    with pytest.raises(PlanConfirmationError) as revised:
+        store.register_preview(next_preview, request, resolve_preview_constraints(summary, request))
+    assert revised.value.code == "PLAN_LOCKED_AFTER_RUN"
+    assert revised.value.status_code == 409
+
+    with pytest.raises(PlanConfirmationError) as confirmed:
+        store.confirm(preview.plan_id, PlanConfirmRequest(revision=preview.revision))
+    assert confirmed.value.code == "PLAN_LOCKED_AFTER_RUN"
+    assert confirmed.value.status_code == 409
+
+
 def test_confirmation_rechecks_field_permissions(store) -> None:
     request = make_request("hybrid", {"metric": user_decision("f1", locked=True)})
     summary = make_classification_summary()

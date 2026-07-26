@@ -10,6 +10,7 @@ import { formatUserFacingError } from "../components/presentation/userFacingErro
 import { validateAgentDraft } from "../components/agent/agentSetupDraft";
 import { StepPills } from "../components/StepPills";
 import { createSetupSession, invalidatePlan, userDecision } from "../stores/setupSession";
+import { experimentLockedMessage, isExperimentLocked } from "../stores/experimentLock";
 import { useWorkflow } from "../stores/useWorkflow";
 import { workflowStore } from "../stores/workflowStore";
 import type { ExperimentDraft } from "../types/p0";
@@ -23,7 +24,7 @@ function defaultExperimentName(filename?: string) {
 }
 
 export function FeatureExperimentPage({ navigate }: Props) {
-  const { dataset, setupSession, lifecycle } = useWorkflow();
+  const { dataset, setupSession, runStatus, result } = useWorkflow();
   const [isUploading, setIsUploading] = useState(false);
   const [isReviewing, setIsReviewing] = useState(false);
   const [isPlanning, setIsPlanning] = useState(false);
@@ -34,7 +35,7 @@ export function FeatureExperimentPage({ navigate }: Props) {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [experimentName, setExperimentName] = useState(defaultExperimentName(dataset?.filename));
   const session = setupSession;
-  const isReadOnly = lifecycle !== "Draft";
+  const isReadOnly = isExperimentLocked(session, runStatus, Boolean(result));
 
   useEffect(() => {
     const planId = session?.planId;
@@ -101,7 +102,7 @@ export function FeatureExperimentPage({ navigate }: Props) {
   }
 
   function updateDecision(field: DecisionField, value: unknown, reason: string) {
-    if (!session) return;
+    if (!session || isReadOnly) return;
     const decisions = { ...session.fieldDecisions };
     if (value === undefined) delete decisions[field];
     else decisions[field] = userDecision(value, reason, true);
@@ -114,7 +115,7 @@ export function FeatureExperimentPage({ navigate }: Props) {
   }
 
   function updateControlMode(mode: ControlMode) {
-    if (!session) return;
+    if (!session || isReadOnly) return;
     const decisions = { ...session.fieldDecisions };
     if (mode === "ai_auto") {
       delete decisions.metric;
@@ -127,6 +128,10 @@ export function FeatureExperimentPage({ navigate }: Props) {
   }
 
   async function generatePlan() {
+    if (isReadOnly) {
+      setSettingsError(experimentLockedMessage);
+      return;
+    }
     if (!session?.aiReview) {
       setSettingsError("数据分析结果缺失，请返回上一步重新分析。");
       return;
@@ -313,10 +318,10 @@ export function FeatureExperimentPage({ navigate }: Props) {
         <h1>结构化表格实验设计</h1>
         <p>在此完成数据分析与实验设置；生成方案后前往“详细方案”检查并确认执行。</p>
       </header>
-      {isReadOnly ? <div className="studio-alert">当前实验已进入运行阶段，实验设计内容只读。</div> : null}
-      <div id="data-analysis"><DataAnalysisPanel dataset={dataset} review={session?.aiReview ?? null} loading={isReviewing} uploading={isUploading} error={analysisError} onFile={(file) => void handleFile(file)} onRetry={() => void analyze()} /></div>
+      {isReadOnly ? <div className="studio-alert warning" role="status"><div><strong>设置和方案已锁定</strong><p>{experimentLockedMessage}</p></div></div> : null}
+      <fieldset className="setup-readonly-fieldset" disabled={isReadOnly} aria-disabled={isReadOnly}><div id="data-analysis"><DataAnalysisPanel dataset={dataset} review={session?.aiReview ?? null} loading={isReviewing} uploading={isUploading} error={analysisError} onFile={(file) => void handleFile(file)} onRetry={() => void analyze()} /></div></fieldset>
 
-      {session?.aiReview ? <div id="experiment-settings"><ExperimentSettingsPanel dataset={session.dataset} review={session.aiReview} controlMode={session.controlMode} decisions={session.fieldDecisions} experimentName={experimentName} error={settingsError} loading={isPlanning} executionMode={session.executionMode} agentDraft={session.agentOptimizationDraft} onControlMode={updateControlMode} onDecision={updateDecision} onExecutionMode={(executionMode) => setSession({ ...session, executionMode })} onAgentDraft={(agentOptimizationDraft) => setSession({ ...session, agentOptimizationDraft })} onExperimentName={(value) => { setExperimentName(value); setSession(invalidatePlan(session)); }} onGenerate={() => void generatePlan()} /></div> : null}
+      {session?.aiReview ? <div id="experiment-settings"><ExperimentSettingsPanel dataset={session.dataset} review={session.aiReview} controlMode={session.controlMode} decisions={session.fieldDecisions} experimentName={experimentName} error={settingsError} loading={isPlanning} executionMode={session.executionMode} agentDraft={session.agentOptimizationDraft} readOnly={isReadOnly} onControlMode={updateControlMode} onDecision={updateDecision} onExecutionMode={(executionMode) => { if (!isReadOnly) setSession({ ...session, executionMode }); }} onAgentDraft={(agentOptimizationDraft) => { if (!isReadOnly) setSession({ ...session, agentOptimizationDraft }); }} onExperimentName={(value) => { if (!isReadOnly) { setExperimentName(value); setSession(invalidatePlan(session)); } }} onGenerate={() => void generatePlan()} /></div> : null}
 
     </section>
   );

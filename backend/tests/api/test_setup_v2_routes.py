@@ -3,7 +3,7 @@ from fastapi import HTTPException
 
 from app.api import routes_planner, routes_setup
 from app.planner.schemas import PlannerInput
-from app.setup.schemas import SetupReviewRequest
+from app.setup.schemas import PlanConfirmRequest, SetupReviewRequest
 from app.setup.confirmation import ConfirmedPlanStore
 from app.setup.plan_store import PersistentConfirmedPlanStore
 from tests.planner.factories import make_dataset, make_draft
@@ -29,6 +29,26 @@ def test_planner_preview_v2_route_uses_authoritative_dataset_context(monkeypatch
 
     assert preview.dataset_id == summary.dataset_id
     assert preview.plan.dataset_id == summary.dataset_id
+
+
+def test_planner_preview_v2_returns_409_when_confirmed_plan_was_used(monkeypatch, tmp_path) -> None:
+    summary = make_classification_summary()
+    request = make_request("hybrid")
+    plans = ConfirmedPlanStore(PersistentConfirmedPlanStore(tmp_path / "plans"))
+    monkeypatch.setattr(routes_planner, "load_dataset_summary", lambda dataset_id: summary)
+    monkeypatch.setattr(routes_planner, "confirmed_plan_store", plans)
+    preview = routes_planner.create_plan_preview_v2(request)
+    plans.confirm(preview.plan_id, PlanConfirmRequest(revision=preview.revision))
+    plans.update_status(preview.plan_id, preview.revision, "running")
+    request.plan_id = preview.plan_id
+    request.previous_revision = preview.revision
+
+    with pytest.raises(HTTPException) as error:
+        routes_planner.create_plan_preview_v2(request)
+
+    assert error.value.status_code == 409
+    assert error.value.detail["code"] == "PLAN_LOCKED_AFTER_RUN"
+    assert "已确认方案不可修改" in error.value.detail["message"]
 
 
 def test_planner_preview_v2_returns_structured_422_for_expert_missing_fields(monkeypatch) -> None:

@@ -40,6 +40,13 @@ export function userDecision(value: unknown, reason: string, locked = true): Fie
 }
 
 export function invalidatePlan(session: SetupSession): SetupSession {
+  if (
+    session.runId
+    || session.executionStatus !== "idle"
+    || ["running", "completed", "failed"].includes(session.planStatus ?? "")
+  ) {
+    return session;
+  }
   return {
     ...session,
     planPreview: null,
