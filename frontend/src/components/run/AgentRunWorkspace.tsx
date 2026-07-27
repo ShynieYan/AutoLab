@@ -43,6 +43,82 @@ import { StepPills } from "../StepPills";
 const storageKey = "autolab.agent.session_id";
 const terminalStatuses = ["completed", "failed", "cancelled"];
 
+const guidanceReasonLabels: Record<string, string> = {
+  llm_not_configured: "LLM 未配置",
+  llm_unavailable: "LLM 当前不可用",
+  llm_call_failed: "DeepSeek 调用失败",
+  llm_timeout: "DeepSeek 调用超时",
+  llm_invalid_json: "DeepSeek 返回格式异常，系统已安全回退",
+  llm_invalid_schema: "DeepSeek Proposal 字段不符合协议，系统已安全回退",
+  policy_rejected: "DeepSeek 建议未通过安全检查",
+  no_adoptable_delta: "DeepSeek 建议中没有可被 Agent 采纳的动作",
+  no_matching_safe_candidate: "DeepSeek 建议未匹配本轮规则安全候选动作",
+  validator_rejected: "Validator 未通过",
+  compiler_rejected: "Compiler 未通过",
+  budget_rejected: "预算检查未通过",
+  conservative_rule_fallback: "系统已回退规则自动优化，并按保守策略继续本轮",
+  evidence_insufficient: "当前没有足够的历史评估证据",
+};
+
+function guidanceReason(value: string | null): string {
+  return value ? guidanceReasonLabels[value] ?? value : "无";
+}
+
+function finalDecisionLabel(value: "rule_based" | "llm_guided" | "rule_fallback"): string {
+  if (value === "llm_guided") return "DeepSeek 辅助动作";
+  if (value === "rule_fallback") return "规则自动优化动作";
+  return "规则自动优化动作";
+}
+
+function lineageEventPresentation(
+  event: AgentSessionDetail["lineage"][number],
+  rounds: AgentSessionDetail["rounds"],
+): { title: string; reason: string } {
+  if (event.event_type !== "llm_guidance_fallback") {
+    return {
+      title: decisionReasonLabel(event.reason_code),
+      reason: event.reason,
+    };
+  }
+  const round = rounds.find((item) => item.round_id === event.round_id);
+  const reason =
+    round?.llm_guidance?.not_adopted_reason ??
+    round?.llm_guidance?.fallback_reason ??
+    null;
+  if (reason === "llm_invalid_json") {
+    return {
+      title: "DeepSeek 返回格式异常，已安全回退",
+      reason:
+        "DeepSeek 返回格式异常，未生成可采纳的结构化建议；系统已安全回退，并采用规则自动优化。",
+    };
+  }
+  if (reason === "llm_invalid_schema") {
+    return {
+      title: "DeepSeek Proposal 字段不符合协议",
+      reason:
+        "DeepSeek 已返回 JSON，但 Proposal 字段不符合协议；系统已安全回退，并采用规则自动优化。",
+    };
+  }
+  if (reason === "no_matching_safe_candidate") {
+    return {
+      title: "DeepSeek 建议未匹配规则安全候选动作",
+      reason:
+        "DeepSeek 已生成建议并通过安全检查，但未匹配本轮规则安全候选动作；本轮已使用规则自动优化。",
+    };
+  }
+  if (reason === "no_adoptable_delta") {
+    return {
+      title: "DeepSeek 建议没有可采纳动作",
+      reason:
+        "DeepSeek 已生成建议并通过安全检查，但建议中没有可被 Agent 采纳的动作；本轮已使用规则自动优化。",
+    };
+  }
+  return {
+    title: decisionReasonLabel(event.reason_code),
+    reason: event.reason,
+  };
+}
+
 export function AgentRunWorkspace({
   navigate,
 }: {
@@ -346,6 +422,10 @@ export function AgentRunWorkspace({
           会在授权范围内连续完成实验和决策，满足停止条件后自动结束，无需人工逐轮确认。
         </p>
       </header>
+      <section className="studio-panel">
+        <div className="studio-section-heading"><div><span className="studio-kicker">Agent 优化模式</span><h2>{session.agent_optimization_mode === "llm_guided" ? "DeepSeek 辅助自动优化" : "规则自动优化"}</h2></div><Bot size={20}/></div>
+        <p className="studio-note">{session.agent_optimization_mode === "llm_guided" ? `运行过程中调用 DeepSeek 生成优化建议。建议通过安全检查和执行能力检查后，才可能被 Agent 自动采纳。Provider / Model：${session.llm_provider ?? "未记录"} / ${session.llm_model ?? "未记录"}；每轮最多采纳 1 个、Session 最多采纳 2 个 DeepSeek 辅助动作。` : "使用 AutoLab 内置规则进行自动优化，不调用 DeepSeek。"}</p>
+      </section>
 
       {error ? (
         <div className="studio-alert danger" role="alert">
@@ -592,6 +672,28 @@ export function AgentRunWorkspace({
                     {roundStatusLabel(round.status)}
                   </span>
                 </header>
+                {round.llm_guidance ? <section className="insight-section">
+                  <h4>DeepSeek 建议与采纳记录</h4>
+                  <div className="studio-metric-strip">
+                    <Metric label="当前优化模式" value="DeepSeek 辅助自动优化"/>
+                    <Metric label="是否调用 DeepSeek" value={round.llm_guidance.llm_called ? "是" : "否"}/>
+                    <Metric label="是否生成建议" value={round.llm_guidance.proposal_generated ? "是" : "否"}/>
+                    <Metric label="Proposal ID" value={round.llm_guidance.proposal_id ?? "未生成"}/>
+                    <Metric label="安全检查" value={round.llm_guidance.proposal_generated ? (round.llm_guidance.policy_gate_result.passed ? "安全检查通过" : "安全检查未通过") : "未执行"}/>
+                    <Metric label="是否被 Agent 自动采纳" value={round.llm_guidance.adopted_by_agent ? "是" : "否"}/>
+                    <Metric label="采纳 Delta 数" value={round.llm_guidance.accepted_delta_count ?? round.llm_guidance.accepted_deltas.length}/>
+                    <Metric label="拒绝 Delta 数" value={round.llm_guidance.rejected_delta_count ?? round.llm_guidance.rejected_deltas.length}/>
+                    <Metric label="是否回退规则 Agent" value={(round.llm_guidance.final_decision_source ?? "rule_fallback") === "rule_fallback" ? "是" : "否"}/>
+                    <Metric label="最终采用" value={finalDecisionLabel(round.llm_guidance.final_decision_source ?? "rule_fallback")}/>
+                  </div>
+                  {round.llm_guidance.proposal_summary.length ? <p>{round.llm_guidance.proposal_summary.join("；")}</p> : null}
+                  {round.llm_guidance.accepted_deltas.length ? <p>采纳动作：{round.llm_guidance.accepted_deltas.map((item) => String(item.action_type ?? item.delta_type ?? "受控 Delta")).join("、")}</p> : null}
+                  {!round.llm_guidance.adopted_by_agent && round.llm_guidance.not_adopted_reason ? <div className="studio-alert warning">
+                    {round.llm_guidance.not_adopted_reason === "no_matching_safe_candidate"
+                      ? "DeepSeek 已生成优化建议，并通过安全检查；但本轮建议没有与规则 Agent 的安全候选动作匹配，系统已按保守策略使用规则自动优化。"
+                      : `DeepSeek 建议未被采纳，本轮最终采用规则自动优化。原因：${guidanceReason(round.llm_guidance.not_adopted_reason)}`}
+                  </div> : null}
+                </section> : null}
                 <div className="agent-round-detail-grid">
                   <Metric label="本轮目标" value={round.round_objective} />
                   <Metric label="训练模型" value={models} />
@@ -865,18 +967,19 @@ export function AgentRunWorkspace({
         </div>
         {detail.lineage.length ? (
           <div className="agent-decision-feed">
-            {detail.lineage.slice(-12).map((event) => (
-              <article key={event.lineage_event_id}>
-                <strong>{decisionReasonLabel(event.reason_code)}</strong>
-                <p>{event.reason}</p>
+            {detail.lineage.slice(-12).map((event) => {
+              const presentation = lineageEventPresentation(event, detail.rounds);
+              return <article key={event.lineage_event_id}>
+                <strong>{presentation.title}</strong>
+                <p>{presentation.reason}</p>
                 <small>
                   {actorLabel(event.actor_type)} ·{" "}
                   {new Date(event.timestamp).toLocaleString("zh-CN", {
                     hour12: false,
                   })}
                 </small>
-              </article>
-            ))}
+              </article>;
+            })}
           </div>
         ) : (
           <div className="agent-empty-state">

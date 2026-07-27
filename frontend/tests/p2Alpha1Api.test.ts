@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { createAlgorithmReport, createDeploymentCodePreview, getDeploymentCodePreviews, getLLMSettings, getRunAlgorithmReports, saveLLMSettings, testLLMConnection } from "../src/api/client.ts";
 
-test("P2 Alpha-1 客户端使用受控 LLM、报告和 Preview API", async (context) => {
+test("P2 Alpha-1 客户端保留受控 LLM、报告和 Preview API", async (context) => {
   const originalFetch=globalThis.fetch; context.after(()=>{globalThis.fetch=originalFetch});
   const calls:Array<{url:string;method?:string;body?:string}> = [];
   globalThis.fetch=async(input,init)=>{calls.push({url:String(input),method:init?.method,body:String(init?.body??"")});return new Response(JSON.stringify({provider_type:"disabled",base_url:"",model:"",api_key_configured:false,timeout_seconds:30,enabled:false,privacy_mode:true,last_connection_status:"untested",last_connection_error:null,updated_at:"2026-01-01",effective_mode:"rule",report_id:"report_1",preview_id:"preview_1",limitations:[],files:[]}),{status:200,headers:{"Content-Type":"application/json"}})};
@@ -18,10 +18,17 @@ test("P2 Alpha-1 客户端使用受控 LLM、报告和 Preview API", async (cont
   assert.equal(calls[1].method,"POST"); assert.equal(calls[2].method,"POST"); assert.match(calls[3].body??"",/"format":"json"/); assert.match(calls[5].body??"",/"target":"both"/);
 });
 
-test("P2 页面展示安全边界、禁用原因与完整结果卡", () => {
+test("P2 页面保留安全边界、实验报告和交付能力", () => {
   const settings=readFileSync(new URL("../src/pages/SettingsPage.tsx",import.meta.url),"utf8");
   const detail=readFileSync(new URL("../src/pages/ExperimentDetailPage.tsx",import.meta.url),"utf8");
-  assert.match(settings,/不会发送原始 CSV 行/); assert.match(settings,/不能修改目标字段/); assert.match(settings,/LLM 不可用，已回退规则模式/);
-  assert.match(detail,/请先创建模型交付包，再生成部署代码 Preview/); assert.match(detail,/SHA-256/); assert.match(detail,/限制说明/); assert.match(detail,/当前为规则报告模式/);
-  assert.match(detail,/历史报告/); assert.match(detail,/历史部署代码 Preview/);
+  assert.match(settings,/不会发送原始 CSV 行/);
+  assert.match(settings,/不能修改目标字段/);
+  assert.match(settings,/fallbackNotice/);
+  assert.doesNotMatch(settings,/LLM 不可用，已回退规则模式/);
+  assert.match(detail,/请先创建模型交付包，再生成部署代码 Preview/);
+  assert.match(detail,/SHA-256/);
+  assert.match(detail,/限制说明/);
+  assert.match(detail,/报告由后端实验事实生成/);
+  assert.match(detail,/历史报告/);
+  assert.match(detail,/历史部署代码 Preview/);
 });

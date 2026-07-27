@@ -72,12 +72,37 @@ test("Confirmed Plan 缺失时记录完整度不能显示完整", () => {
   const value = assessRecordCompleteness({ ...completeInput, confirmedPlanAvailable: false });
   assert.equal(value.status, "证据不足");
   assert.match(value.reasons.join("；"), /缺少 Confirmed Plan/);
+  assert.equal(value.areas.plan, "证据不足");
+  assert.doesNotMatch(value.summary, /均满足当前完整度要求/);
 });
 
 test("字段来源或锁定信息缺失时记录完整度降级为部分缺失", () => {
   const value = assessRecordCompleteness({ ...completeInput, fieldSourceAndLockAvailable: false });
   assert.equal(value.status, "部分缺失");
   assert.match(value.reasons.join("；"), /字段来源或锁定信息不完整/);
+  assert.equal(value.areas.plan, "部分缺失");
+});
+
+test("完整度模型统一生成分区状态、缺失项、摘要与下一步", () => {
+  const value = assessRecordCompleteness({
+    ...completeInput,
+    agentRecordAvailable: false,
+    keyEvidenceMissingCount: 1,
+    keyEvidenceMissingItems: ["随机种子缺失：重新运行结果可能不完全一致。"],
+  });
+  assert.equal(value.status, "部分缺失");
+  assert.equal(value.areas.run, "完整");
+  assert.equal(value.areas.plan, "完整");
+  assert.equal(value.areas.agent, "部分缺失");
+  assert.equal(value.areas.delivery, "完整");
+  assert.match(value.missingItems.join("；"), /随机种子缺失/);
+  assert.ok(value.summary);
+  assert.ok(value.nextStep);
+});
+
+test("非完整状态只通过条件分支显示关键证据完整文案", () => {
+  assert.match(page, /completeness\.status === "完整" \? <p className="studio-note">关键运行证据均已记录。<\/p> : null/);
+  assert.doesNotMatch(page, /missingEvidence\.length \?[\s\S]{0,200}关键运行证据均已记录/);
 });
 
 test("Fold Trial 与耗时只采用结构化值", () => {

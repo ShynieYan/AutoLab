@@ -50,6 +50,85 @@ def test_llm_unavailable_falls_back_to_rule(advisor_context, monkeypatch):
     service, record, _ = advisor_context
     value = service.generate(record.run_id, SuggestionRequest(mode="llm"))
     assert value.fallback_reason and value.llm_usage["used"] is False
+    assert value.fallback_code == "llm_not_configured"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (TimeoutError("slow"), "llm_timeout"),
+        (json.JSONDecodeError("bad", "{", 0), "llm_invalid_json"),
+        (RuntimeError("network"), "llm_call_failed"),
+    ],
+)
+def test_llm_failure_categories_are_not_conflated(advisor_context, monkeypatch, error, expected):
+    import app.advisor.service as module
+    from types import SimpleNamespace
+    monkeypatch.setattr(module.default_llm_service, "view", lambda: SimpleNamespace(
+        effective_mode="llm", provider_type="deepseek_glm",
+        base_url="https://example.invalid", model="test",
+    ))
+    monkeypatch.setattr(module.default_llm_service, "structured_suggestion", lambda _: (_ for _ in ()).throw(error))
+    service, record, _ = advisor_context
+    value = service.generate(record.run_id, SuggestionRequest(mode="llm"))
+    assert value.fallback_code == expected
+    assert value.llm_usage["used"] is False
+
+def test_unknown_llm_delta_type_is_normalized_from_allowed_field(advisor_context):
+    service, _, _ = advisor_context
+    raw = {
+        "observations": [],
+        "risks": [],
+        "proposed_deltas": [{
+            "change_id": "deepseek-models",
+            "delta_type": "experiment_configuration",
+            "field": "models",
+            "operation": "replace",
+            "proposed_value": ["ridge"],
+            "reason": "优先保留高价值模型",
+            "evidence": ["model_evaluation_summary"],
+            "estimated_trial_delta": -0.05,
+        }],
+    }
+    deltas, _, _ = service._validate_llm_content(raw)
+    assert len(deltas) == 1
+    assert deltas[0].delta_type == "add_candidate_model"
+    assert deltas[0].field == "models"
+    assert deltas[0].estimated_trial_delta == 0
+
+def test_valid_json_with_invalid_proposal_schema_is_not_reported_as_invalid_json(advisor_context, monkeypatch):
+    import app.advisor.service as module
+    from types import SimpleNamespace
+    monkeypatch.setattr(module.default_llm_service, "view", lambda: SimpleNamespace(
+        effective_mode="llm", provider_type="deepseek_glm", model="test",
+    ))
+    monkeypatch.setattr(module.default_llm_service, "structured_suggestion", lambda _: ({
+        "observations": [],
+        "risks": [], "proposed_deltas": None,
+    }, {"requested": True, "used": True}))
+    service, record, _ = advisor_context
+    value = service.generate(record.run_id, SuggestionRequest(mode="llm"))
+    assert value.fallback_code == "llm_invalid_schema"
+    assert "字段不符合协议" in value.fallback_reason
+
+def test_malformed_allowed_delta_is_omitted_instead_of_invalidating_whole_proposal(advisor_context):
+    service, _, _ = advisor_context
+    raw = {
+        "observations": [{"kind": "自定义结论", "message": "需要复核", "evidence": "ranking"}],
+        "risks": [],
+        "proposed_deltas": [{
+            "change_id": "bad-value",
+            "delta_type": "modification",
+            "field": "model_complexity",
+            "operation": "decrease_complexity",
+            "estimated_trial_delta": "not-a-number",
+            "reason": "降低复杂度",
+            "evidence": ["model_evaluation_summary"],
+        }],
+    }
+    deltas, observations, _ = service._validate_llm_content(raw)
+    assert deltas == []
+    assert observations[0].kind == "recommendation"
 
 
 def test_forbidden_and_locked_changes_are_blocked(advisor_context):
@@ -67,7 +146,7 @@ def test_forbidden_and_locked_changes_are_blocked(advisor_context):
 
 def test_legal_non_plan_advice_enters_plan_preview_without_run(advisor_context):
     service, record, _ = advisor_context
-    suggestion = service.generate(record.run_id, SuggestionRequest())
+    suggestion = service.generate(record.run_id, SuggestionRequest(mode="rule"))
     deployment = next(change for change in suggestion.proposed_changes if change.field == "deployment_validation")
     response = service.create_candidate(suggestion.suggestion_id, CandidateDraftRequest(selected_change_ids=[deployment.change_id]))
     assert response.next_step == "plan_preview" and response.executable is False

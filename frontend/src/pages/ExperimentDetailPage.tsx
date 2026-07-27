@@ -3,15 +3,13 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { PageKey } from "../app/App";
 import {
-  createDeploymentValidation, createModelExport, generateExperimentIntelligence,
+  createDeploymentValidation, createModelExport,
   createAlgorithmReport, createDeploymentCodePreview,
-  getLLMSettings, getRunAlgorithmReports, getDeploymentCodePreviews,
-  getDeploymentValidation, getExperimentHistoryDetail, getExperimentIntelligence, getModelPackageManifest,
+  getRunAlgorithmReports, getDeploymentCodePreviews,
+  getDeploymentValidation, getExperimentHistoryDetail, getModelPackageManifest,
   getReproducibilityManifest, getRunLineage, getRunModelExports, getRunStatus,
-  getRunSummary, getExperimentSuggestions, generateExperimentSuggestion, abandonExperimentSuggestion, createAdvisorCandidateDraft
+  getRunSummary
 } from "../api/client";
-import { createSetupSession } from "../stores/setupSession";
-import { workflowStore } from "../stores/workflowStore";
 import type {
   AlgorithmReportManifest, DeploymentCodePreview, DeploymentValidationArtifact, ExperimentHistoryDetail, ExperimentIntelligenceReport, ExperimentSummaryResponse,
   LineageGraph, ModelExportRecord, ModelPackageManifest, ReproducibilityManifest, ExperimentSuggestion
@@ -21,12 +19,15 @@ export type ExperimentDetailTab = "overview" | "results" | "reports" | "advisor"
 
 const tabs: Array<{ id: ExperimentDetailTab; label: string }> = [
   { id: "reports", label: "实验报告" },
-  { id: "advisor", label: "AI 下一步建议" },
   { id: "overview", label: "实验概览" }, { id: "results", label: "实验结果" },
   { id: "reproducibility", label: "记录完整度" }, { id: "lineage", label: "Lineage 追溯" },
   { id: "model-package", label: "模型交付包" }, { id: "deployment", label: "部署验证" },
-  { id: "intelligence", label: "智能结论" }, { id: "audit", label: "运行审计" }
+  { id: "audit", label: "运行审计" }
 ];
+
+function visibleDetailTab(tab: ExperimentDetailTab): ExperimentDetailTab {
+  return tab === "advisor" || tab === "intelligence" ? "audit" : tab;
+}
 
 type Props = {
   runId: string;
@@ -36,7 +37,7 @@ type Props = {
 };
 
 export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }: Props) {
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState(visibleDetailTab(initialTab));
   const [detail, setDetail] = useState<ExperimentHistoryDetail | null>(null);
   const [summary, setSummary] = useState<ExperimentSummaryResponse | null>(null);
   const [manifest, setManifest] = useState<ReproducibilityManifest | null>(null);
@@ -44,13 +45,10 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
   const [exports, setExports] = useState<ModelExportRecord[]>([]);
   const [packageManifest, setPackageManifest] = useState<ModelPackageManifest | null>(null);
   const [deployment, setDeployment] = useState<DeploymentValidationArtifact | null>(null);
-  const [intelligence, setIntelligence] = useState<ExperimentIntelligenceReport | null>(null);
   const [report, setReport] = useState<AlgorithmReportManifest | null>(null);
   const [reports, setReports] = useState<AlgorithmReportManifest[]>([]);
   const [codePreview, setCodePreview] = useState<DeploymentCodePreview | null>(null);
   const [codePreviews, setCodePreviews] = useState<DeploymentCodePreview[]>([]);
-  const [llmEnabled, setLlmEnabled] = useState(false);
-  const [suggestions, setSuggestions] = useState<ExperimentSuggestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -60,11 +58,15 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
   }
   function clearError(key: string) { setErrors((current) => ({ ...current, [key]: null })); }
 
-  useEffect(() => { setTab(initialTab); }, [initialTab]);
+  useEffect(() => {
+    const next = visibleDetailTab(initialTab);
+    setTab(next);
+    if (next !== initialTab) changeTab(next);
+  }, [initialTab, changeTab]);
   useEffect(() => {
     let active = true;
     setLoading(true); setDetail(null); setSummary(null); setManifest(null); setLineage(null);
-    setExports([]); setPackageManifest(null); setDeployment(null); setIntelligence(null); setReport(null); setReports([]); setCodePreview(null); setCodePreviews([]); setErrors({});
+    setExports([]); setPackageManifest(null); setDeployment(null); setReport(null); setReports([]); setCodePreview(null); setCodePreviews([]); setErrors({});
     getExperimentHistoryDetail(runId).then((value) => { if (active) setDetail(value); }).catch((reason) => active && errorFor("base", reason, "实验详情加载失败"))
       .finally(() => active && setLoading(false));
     getRunSummary(runId).then((value) => { if (active) setSummary(value); }).catch((reason) => active && errorFor("results", reason, "实验结果不可用"));
@@ -78,12 +80,7 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
         getDeploymentCodePreviews(value[0].export_id).then((items) => { if (active) { setCodePreviews(items); setCodePreview(items[0] ?? null); } }).catch((reason) => active && errorFor("code-preview-list", reason, "部署代码 Preview 历史加载失败"));
       }
     }).catch((reason) => active && errorFor("exports", reason, "模型交付包列表加载失败"));
-    getExperimentIntelligence(runId).then((value) => { if (active) setIntelligence(value); }).catch((reason) => {
-      if (active && !(reason instanceof Error && reason.message.includes("404"))) errorFor("intelligence", reason, "智能结论加载失败");
-    });
-    getLLMSettings().then((value) => { if (active) setLlmEnabled(value.effective_mode === "llm"); }).catch(() => { if (active) setLlmEnabled(false); });
     getRunAlgorithmReports(runId).then((items) => { if (active) { setReports(items); setReport(items[0] ?? null); } }).catch((reason) => active && errorFor("reports", reason, "报告历史加载失败"));
-    getExperimentSuggestions(runId).then((items) => { if (active) setSuggestions(items); }).catch((reason) => active && errorFor("advisor", reason, "AI 建议加载失败"));
     return () => { active = false; };
   }, [runId]);
 
@@ -106,15 +103,8 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
     setBusy("deployment"); clearError("deployment");
     try { setDeployment(await createDeploymentValidation(exports[0].export_id)); } catch (reason) { errorFor("deployment", reason, "部署验证失败"); } finally { setBusy(null); }
   }
-  async function generateIntelligence() {
-    setBusy("intelligence"); clearError("intelligence");
-    try { setIntelligence(await generateExperimentIntelligence(runId)); } catch (reason) { errorFor("intelligence", reason, "智能结论生成失败"); } finally { setBusy(null); }
-  }
   async function generateReport(format: "html" | "markdown" | "json", includeLlmDraft: boolean) { setBusy("report"); clearError("report"); try { const value=await createAlgorithmReport(runId, format, includeLlmDraft); setReport(value); setReports((current)=>[value,...current.filter((item)=>item.report_id!==value.report_id)]); } catch (reason) { errorFor("report", reason, "报告生成失败"); } finally { setBusy(null); } }
   async function generateCodePreview(target: "python" | "c-interface" | "both") { if (!exports[0]) return; setBusy("code-preview"); clearError("code-preview"); try { const value=await createDeploymentCodePreview(exports[0].export_id, target); setCodePreview(value); setCodePreviews((current)=>[value,...current.filter((item)=>item.preview_id!==value.preview_id)]); } catch (reason) { errorFor("code-preview", reason, "部署代码 Preview 生成失败，可重试"); } finally { setBusy(null); } }
-  async function generateAdvice(mode: "rule" | "llm", goal: string) { setBusy("advisor"); clearError("advisor"); try { const value = await generateExperimentSuggestion(runId, mode, goal); setSuggestions((current) => [value, ...current.filter((item) => item.suggestion_id !== value.suggestion_id)]); } catch (reason) { errorFor("advisor", reason, "AI 建议生成失败"); } finally { setBusy(null); } }
-  async function abandonAdvice(id: string) { setBusy("advisor"); try { const value = await abandonExperimentSuggestion(id); setSuggestions((current) => current.map((item) => item.suggestion_id === id ? value : item)); } catch (reason) { errorFor("advisor", reason, "放弃建议失败"); } finally { setBusy(null); } }
-  async function adviceToDraft(id: string, selected: string[]) { setBusy("advisor-draft"); clearError("advisor"); try { const response = await createAdvisorCandidateDraft(id, selected); const session = { ...createSetupSession(response.dataset, response.review), controlMode: response.preview.control_mode, fieldDecisions: response.preview.decisions, planPreview: response.preview, planId: response.preview.plan_id, planRevision: response.preview.revision, planStatus: response.preview.status, capabilityCheck: response.preview.capability_check, confirmationStatus: "ready" as const, currentStage: "confirmation" as const }; workflowStore.setDataset(response.dataset); workflowStore.setSetupSession(session); navigate("plan"); } catch (reason) { errorFor("advisor", reason, "建议未通过 Validator / Compiler 检查"); } finally { setBusy(null); } }
 
   if (loading) return <div className="studio-page"><DetailSkeleton /></div>;
   if (!detail) return <div className="studio-page"><ErrorPanel message={errors.base ?? "实验不存在"} onRetry={() => location.reload()} /></div>;
@@ -129,13 +119,11 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
 
     {tab === "overview" ? <Overview detail={detail} summary={summary} manifest={manifest} exports={exports} deployment={deployment} /> : null}
     {tab === "results" ? <Results summary={summary} error={errors.results} onRetry={() => location.reload()} /> : null}
-    {tab === "reports" ? <><Reports report={report} busy={busy} error={errors.report ?? errors.reports} llmEnabled={llmEnabled} onGenerate={generateReport} /><ReportHistory values={reports} /></> : null}
-    {tab === "advisor" ? <AdvisorPanel values={suggestions} llmEnabled={llmEnabled} busy={busy} error={errors.advisor} onGenerate={generateAdvice} onAbandon={abandonAdvice} onDraft={adviceToDraft} /> : null}
+    {tab === "reports" ? <><Reports report={report} busy={busy} error={errors.report ?? errors.reports} onGenerate={generateReport} /><ReportHistory values={reports} /></> : null}
     {tab === "reproducibility" ? <RecordCompleteness manifest={manifest} errors={errors} /> : null}
     {tab === "lineage" ? <Lineage graph={lineage} error={errors.lineage} /> : null}
     {tab === "model-package" ? <><ModelPackage rule={exportRule} exports={exports} manifest={packageManifest} error={errors.export ?? errors.exports ?? errors.package} busy={busy} onCreate={createExport} /> <CodePreviewPanel hasExport={Boolean(exports[0])} value={codePreview} busy={busy} error={errors["code-preview"] ?? errors["code-preview-list"]} onGenerate={generateCodePreview} /><PreviewHistory values={codePreviews} /></> : null}
     {tab === "deployment" ? <Deployment value={deployment} hasExport={Boolean(exports[0])} error={errors.deployment} busy={busy} onValidate={validateDeployment} /> : null}
-    {tab === "intelligence" ? <Intelligence value={intelligence} error={errors.intelligence} busy={busy} onGenerate={generateIntelligence} /> : null}
     {tab === "audit" ? <Audit detail={detail} summary={summary} manifest={manifest} /> : null}
   </div>;
 }
@@ -147,7 +135,7 @@ function Overview({ detail, summary, manifest, exports, deployment }: { detail: 
     <Fact label="数据集" value={presentation?.dataset_name ?? item.dataset_name ?? item.dataset_id ?? "证据不足"} /><Fact label="核心指标" value={presentation?.metric ?? item.metric ?? "证据不足"} />
     <Fact label="验证策略" value={presentation?.validation ?? "证据不足"} /><Fact label="最佳模型" value={item.best_model_display_name ?? item.best_model ?? "尚未产生"} />
     <Fact label="最佳分数" value={typeof item.best_score === "number" ? item.best_score.toFixed(4) : "尚未产生"} /><Fact label="控制方式" value={item.control_mode ?? "证据不足"} />
-  </div></section><section className="asset-status-grid"><AssetStatus title="复现证据" state={manifest?.evidence_status === "complete" ? "完整" : "证据不足"} tab="reproducibility" /><AssetStatus title="模型交付包" state={exports.length ? `${exports.length} 个` : "尚未创建"} tab="model-package" /><AssetStatus title="部署验证" state={deployment ? "已有验证记录" : "尚未生成"} tab="deployment" /><AssetStatus title="智能结论" state="查看规则结论" tab="intelligence" /></section></div>;
+  </div></section><section className="asset-status-grid"><AssetStatus title="复现证据" state={manifest?.evidence_status === "complete" ? "完整" : "证据不足"} tab="reproducibility" /><AssetStatus title="模型交付包" state={exports.length ? `${exports.length} 个` : "尚未创建"} tab="model-package" /><AssetStatus title="部署验证" state={deployment ? "已有验证记录" : "尚未生成"} tab="deployment" /></section></div>;
 }
 
 function Results({ summary, error, onRetry }: { summary: ExperimentSummaryResponse | null; error?: string | null; onRetry: () => void }) {
@@ -209,7 +197,7 @@ function advisorOperationLabel(value: string) { return ({ replace: "替换建议
 function advisorFieldLabel(value: string) { return ({ models: "候选模型范围", search_budget: "搜索预算", metric: "评价指标", validation: "验证策略", reproduce: "复现实验", model_package: "模型交付包", deployment_validation: "部署验证", data_risk_review: "数据风险复核", target: "目标字段", group: "分组字段", features: "特征字段", confirmed_plan: "已确认方案", run: "运行实验", agent: "Agent" } as Record<string, string>)[value] ?? "不支持的修改项"; }
 function advisorEvidenceLabel(value: string) { return ({ dataset_summary: "数据集摘要", experiment_summary: "实验设计摘要", results_summary: "结果摘要", failed_models: "失败模型记录", compile_feedback_summary: "编译反馈摘要", reproducibility_summary: "复现证据摘要", confirmed_plan: "已确认方案摘要", user_goal: "用户实验目标" } as Record<string, string>)[value] ?? "后端证据摘要"; }
 
-function Reports({report,busy,error,llmEnabled,onGenerate}:{report:AlgorithmReportManifest|null;busy:string|null;error?:string|null;llmEnabled:boolean;onGenerate:(format:"html"|"markdown"|"json",includeLlm:boolean)=>void}) { const [format,setFormat]=useState<"html"|"markdown"|"json">("html"),[llm,setLlm]=useState(false); return <div className="detail-tab-content"><section className="studio-panel"><span className="studio-kicker">算法实验报告 V1 · Alpha</span><h2>导出实验报告</h2><p className="studio-note">报告由后端事实生成，不包含原始数据行或患者标识。LLM 文案只作为草稿，不能替代事实，必须人工确认。</p><div className="studio-actions"><select aria-label="报告格式" value={format} onChange={e=>setFormat(e.target.value as typeof format)}><option value="html">HTML 报告</option><option value="markdown">Markdown 报告</option><option value="json">JSON 证据包</option></select><label><input type="checkbox" disabled={!llmEnabled} checked={llmEnabled&&llm} onChange={e=>setLlm(e.target.checked)}/> 使用 LLM 文案草稿</label><button className="primary-button" disabled={busy!==null} onClick={()=>onGenerate(format,llmEnabled&&llm)}>{busy==="report"?"正在生成报告…":"生成并导出报告"}</button></div>{!llmEnabled?<p className="studio-note">当前为规则报告模式；无需 LLM 也可以生成完整事实报告。</p>:<p className="studio-note">LLM 已启用；勾选后只会增加“需人工确认”的文案草稿。</p>}{error?<InlineError message={error}/>:null}</section>{report?<section className="studio-panel"><h2>报告已生成</h2><div className="detail-fact-grid"><Fact label="报告 ID" value={report.report_id}/><Fact label="格式" value={reportFormatLabel(report.report_format)}/><Fact label="生成方式" value={report.generated_by==="llm_draft"?"包含 LLM 草稿（需人工确认）":"规则生成"}/><Fact label="生成时间" value={new Date(report.generated_at).toLocaleString()}/><Fact label="文件大小" value={`${report.file_size_bytes} B`}/></div><h3>限制说明</h3><ul className="limitation-list">{report.limitations.map(x=><li key={x}>{x}</li>)}</ul><a className="primary-button" href={`/api/reports/${encodeURIComponent(report.report_id)}/download`}>下载 {reportFormatLabel(report.report_format)}</a></section>:null}</div> }
+function Reports({report,busy,error,onGenerate}:{report:AlgorithmReportManifest|null;busy:string|null;error?:string|null;onGenerate:(format:"html"|"markdown"|"json",includeLlm:boolean)=>void}) { const [format,setFormat]=useState<"html"|"markdown"|"json">("html"); return <div className="detail-tab-content"><section className="studio-panel"><span className="studio-kicker">算法实验报告 V1</span><h2>导出实验报告</h2><p className="studio-note">报告由后端实验事实生成，不包含原始数据行或患者标识。</p><div className="studio-actions"><select aria-label="报告格式" value={format} onChange={e=>setFormat(e.target.value as typeof format)}><option value="html">HTML 报告</option><option value="markdown">Markdown 报告</option><option value="json">JSON 证据包</option></select><button className="primary-button" disabled={busy!==null} onClick={()=>onGenerate(format,false)}>{busy==="report"?"正在生成报告…":"生成并导出报告"}</button></div>{error?<InlineError message={error}/>:null}</section>{report?<section className="studio-panel"><h2>报告已生成</h2><div className="detail-fact-grid"><Fact label="报告 ID" value={report.report_id}/><Fact label="格式" value={reportFormatLabel(report.report_format)}/><Fact label="生成方式" value="规则生成"/><Fact label="生成时间" value={new Date(report.generated_at).toLocaleString()}/><Fact label="文件大小" value={`${report.file_size_bytes} B`}/></div><h3>限制说明</h3><ul className="limitation-list">{report.limitations.map(x=><li key={x}>{x}</li>)}</ul><a className="primary-button" href={`/api/reports/${encodeURIComponent(report.report_id)}/download`}>下载 {reportFormatLabel(report.report_format)}</a></section>:null}</div> }
 function CodePreviewPanel({hasExport,value,busy,error,onGenerate}:{hasExport:boolean;value:DeploymentCodePreview|null;busy:string|null;error?:string|null;onGenerate:(target:"python"|"c-interface"|"both")=>void}) { return <section className="studio-panel"><span className="studio-kicker">部署代码交接草案 V1 · Preview</span><h2>部署代码生成 Preview</h2><div className="studio-alert warning">仅用于交接和人工改造；未经过目标设备编译或设备性能验证，不代表生产可用、设备部署完成、RAM/延迟验证通过或数值一致性验证通过。</div>{!hasExport?<p>请先创建模型交付包，再生成部署代码 Preview。</p>:<div className="studio-actions"><button className="secondary-button" disabled={busy!==null} onClick={()=>onGenerate("python")}>生成 Python 推理示例</button><button className="secondary-button" disabled={busy!==null} onClick={()=>onGenerate("c-interface")}>生成 C 接口草案</button><button className="primary-button" disabled={busy!==null} onClick={()=>onGenerate("both")}>{busy==="code-preview"?"正在生成 Preview…":"生成全部并打包 ZIP"}</button></div>}{error?<><InlineError message={error}/><p className="studio-note">请检查模型交付包是否完整，然后重试。</p></>:null}{value?<><h3>Preview 已生成</h3><div className="detail-fact-grid"><Fact label="Preview ID" value={value.preview_id}/><Fact label="目标内容" value={previewTargetLabel(value.target_language)}/><Fact label="文件数量" value={value.files.length}/><Fact label="生成器版本" value={value.generator_version}/></div><h3>文件与校验值</h3><div className="table-wrap studio-table-card"><table><thead><tr><th>文件</th><th>大小</th><th>SHA-256</th></tr></thead><tbody>{value.files.map(f=><tr key={f.path}><td>{f.path}</td><td>{f.size_bytes} B</td><td><code>{f.sha256}</code></td></tr>)}</tbody></table></div><h3>警告</h3><ul className="limitation-list">{value.warnings.map(x=><li key={x}>{x}</li>)}</ul><h3>限制说明</h3><ul className="limitation-list">{value.limitations.map(x=><li key={x}>{x}</li>)}</ul><a className="secondary-button" href={`/api/code-previews/${encodeURIComponent(value.preview_id)}/download`}>下载部署说明与代码 ZIP</a></>:null}</section> }
 function ReportHistory({values}:{values:AlgorithmReportManifest[]}) { if(!values.length)return null; return <section className="studio-panel"><h2>历史报告</h2><div className="table-wrap studio-table-card"><table><thead><tr><th>报告 ID</th><th>格式</th><th>生成方式</th><th>时间</th><th>下载</th></tr></thead><tbody>{values.map(item=><tr key={item.report_id}><td><code>{item.report_id}</code></td><td>{reportFormatLabel(item.report_format)}</td><td>{item.generated_by==="llm_draft"?"LLM 草稿（需人工确认）":"规则生成"}</td><td>{new Date(item.generated_at).toLocaleString()}</td><td><a href={`/api/reports/${encodeURIComponent(item.report_id)}/download`}>下载</a></td></tr>)}</tbody></table></div></section> }
 function PreviewHistory({values}:{values:DeploymentCodePreview[]}) { if(!values.length)return null; return <section className="studio-panel"><h2>历史部署代码 Preview</h2><div className="table-wrap studio-table-card"><table><thead><tr><th>Preview ID</th><th>内容</th><th>时间</th><th>文件数</th><th>下载</th></tr></thead><tbody>{values.map(item=><tr key={item.preview_id}><td><code>{item.preview_id}</code></td><td>{previewTargetLabel(item.target_language)}</td><td>{new Date(item.generated_at).toLocaleString()}</td><td>{item.files.length}</td><td><a href={`/api/code-previews/${encodeURIComponent(item.preview_id)}/download`}>下载 ZIP</a></td></tr>)}</tbody></table></div></section> }

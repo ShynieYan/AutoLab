@@ -15,6 +15,7 @@ class LLMSettingsInput(BaseModel):
     timeout_seconds: int = Field(default=30, ge=1, le=120)
     enabled: bool = False
     privacy_mode: bool = True
+    agent_optimization_mode: Literal["rule_based", "llm_guided"] = "rule_based"
 
     @model_validator(mode="after")
     def validate_provider_endpoint(self):
@@ -37,6 +38,8 @@ class LLMSettingsView(BaseModel):
     last_connection_error: Optional[str] = None
     updated_at: datetime
     effective_mode: Literal["rule", "llm", "rule_fallback"]
+    agent_optimization_mode: Literal["rule_based", "llm_guided"]
+    agent_mode_effective: Literal["rule_based", "llm_guided", "rule_fallback"]
 
 class SafeDraftRequest(BaseModel):
     dataset_summary: Optional[dict[str, Any]] = None

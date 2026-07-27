@@ -20,7 +20,10 @@ def list_suggestions(run_id: str): return default_advisor_service.list_for_run(r
 def get_suggestion(suggestion_id: str): return invoke(lambda: default_advisor_service.get(suggestion_id))
 
 @router.post("/suggestions/{suggestion_id}/candidate-draft", response_model=CandidateDraftResponse)
-def candidate_draft(suggestion_id: str, request: CandidateDraftRequest): return invoke(lambda: default_advisor_service.create_candidate(suggestion_id, request))
+def candidate_draft(suggestion_id: str, request: CandidateDraftRequest):
+    if request.confirmed_by_user is not True:
+        raise HTTPException(status_code=422, detail={"code": "USER_CONFIRMATION_REQUIRED", "message": "用户必须明确确认后才能创建候选草案。"})
+    return invoke(lambda: default_advisor_service.create_candidate(suggestion_id, request))
 
 @router.post("/suggestions/{suggestion_id}/abandon", response_model=LLMExperimentSuggestion)
 def abandon_suggestion(suggestion_id: str): return invoke(lambda: default_advisor_service.abandon(suggestion_id))

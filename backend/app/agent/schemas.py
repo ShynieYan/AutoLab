@@ -202,7 +202,7 @@ class AgentDecision(FrozenModel):
     insight_ids: list[str]
     decision_type: str
     reason: str
-    source: Literal["rule_based"] = "rule_based"
+    source: Literal["rule_based", "llm_guided"] = "rule_based"
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -211,6 +211,9 @@ class AgentAction(BaseModel):
     decision_id: str
     round_id: str
     action_type: str
+    source: Literal["rule_based", "llm_guided"] = "rule_based"
+    provider: Optional[str] = None
+    proposal_id: Optional[str] = None
     status: Literal["proposed", "permission_check", "authorization_required", "authorized", "rejected", "prohibited", "materialized", "validated", "invalidated", "consumed", "failed", "cancelled"] = "proposed"
     trigger: dict[str, Any]
     target_fields: list[str]
@@ -354,6 +357,7 @@ class AgentRound(BaseModel):
     trials_consumed: int = 0
     runtime_minutes: float = 0
     end_reason: Optional[str] = None
+    llm_guidance: Optional[dict[str, Any]] = None
     created_at: datetime = Field(default_factory=utcnow)
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
@@ -374,6 +378,12 @@ class AgentSession(BaseModel):
     goal: ExperimentGoal
     authorization: AgentAuthorization
     confirmed_plan_id: str
+    agent_optimization_mode: Literal["rule_based", "llm_guided"] = "rule_based"
+    llm_provider: Optional[str] = None
+    llm_model: Optional[str] = None
+    llm_actions_adopted: int = Field(default=0, ge=0, le=2)
+    llm_consecutive_failures: int = Field(default=0, ge=0)
+    llm_guidance_disabled: bool = False
     baseline_ref: Optional[BaselineReference] = None
     current_best_ref: Optional[CandidateReference] = None
     current_round_id: Optional[str] = None
@@ -395,7 +405,7 @@ class LineageEvent(FrozenModel):
     entity_type: str
     entity_id: str
     timestamp: datetime = Field(default_factory=utcnow)
-    actor_type: Literal["user", "rule_agent", "system", "compiler", "engine"]
+    actor_type: Literal["user", "rule_agent", "llm_guided", "system", "compiler", "engine"]
     reason_code: str
     reason: str
     evidence_refs: list[str] = Field(default_factory=list)
@@ -408,6 +418,7 @@ class AgentSessionCreateRequest(BaseModel):
     approval_policy: Literal["every_action", "boundary_only", "session_only"] = "boundary_only"
     budget: BudgetGrant = Field(default_factory=BudgetGrant)
     permission_envelope: PermissionEnvelope = Field(default_factory=PermissionEnvelope)
+    agent_optimization_mode: Optional[Literal["rule_based", "llm_guided"]] = None
 
 
 class AgentDryRunResponse(BaseModel):

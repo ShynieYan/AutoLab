@@ -78,6 +78,37 @@ def test_safe_gateway_redacts_variants_and_local_paths():
  safe=LLMService.safe_payload({"patient_name":"secret","raw_csv_content":"a,b","summary":"see C:\\Users\\name\\workspace\\raw.csv","nested":{"subject_id":"p1","metric":0.9}})
  assert safe=={"summary":"see [local-path-redacted]","nested":{"metric":0.9}}
 
+def test_structured_json_parser_accepts_strict_json_and_markdown_fence():
+ assert LLMService.parse_json_object('{"observations":[],"proposed_deltas":[]}')["observations"] == []
+ fenced='```json\n{"observations":[],"proposed_deltas":[]}\n```'
+ assert LLMService.parse_json_object(fenced)["proposed_deltas"] == []
+
+def test_structured_json_parser_rejects_empty_truncated_and_trailing_text():
+ import pytest
+ for value in ("", '{"observations":[', '{"observations":[]} unexpected'):
+  with pytest.raises((ValueError, json.JSONDecodeError)):
+   LLMService.parse_json_object(value)
+
+def test_deepseek_structured_request_disables_thinking_and_sets_output_limit(tmp_path,monkeypatch):
+ import app.llm.service as module
+ service=LLMService(tmp_path/"llm.json")
+ settings=LLMSettingsInput(provider_type="deepseek_glm",base_url="https://api.deepseek.com",model="deepseek-v4-flash",api_key="secret",enabled=True)
+ service.save(settings); service._record("available",None)
+ captured={}
+ class Response:
+  def __enter__(self):return self
+  def __exit__(self,*_):return None
+  def read(self):return json.dumps({"choices":[{"message":{"content":'```json\n{"observations":[],"risks":[],"proposed_deltas":[],"expected_benefits":[],"expected_costs":[]}\n```'},"finish_reason":"stop"}],"usage":{}}).encode()
+ def respond(request,**_):
+  captured.update(json.loads(request.data))
+  return Response()
+ monkeypatch.setattr(module.urlrequest,"urlopen",respond)
+ parsed,_=service.structured_suggestion({"dataset_summary":{"rows":2}})
+ assert parsed["proposed_deltas"]==[]
+ assert captured["response_format"]=={"type":"json_object"}
+ assert captured["thinking"]=={"type":"disabled"}
+ assert captured["max_tokens"]==4096
+
 def test_privacy_mode_cannot_be_disabled(tmp_path):
  service=LLMService(tmp_path/"llm.json")
  assert service.save(LLMSettingsInput(privacy_mode=False)).privacy_mode is True
@@ -96,6 +127,24 @@ def test_connection_success_and_failure_are_recorded(tmp_path,monkeypatch):
  monkeypatch.setattr(module.urlrequest,"urlopen",fail)
  value=service.test_connection()
  assert value.last_connection_status=="unavailable" and value.effective_mode=="rule_fallback"
+
+def test_saving_only_agent_mode_preserves_successful_connection(tmp_path):
+ service=LLMService(tmp_path/"llm.json")
+ settings=LLMSettingsInput(provider_type="deepseek_glm",base_url="https://api.deepseek.com",model="deepseek-chat",api_key="secret",enabled=True,agent_optimization_mode="rule_based")
+ service.save(settings); service._record("available",None)
+ value=service.save(settings.model_copy(update={"api_key":None,"agent_optimization_mode":"llm_guided"}))
+ assert value.last_connection_status=="available"
+ assert value.effective_mode=="llm"
+ assert value.agent_mode_effective=="llm_guided"
+ assert value.api_key_configured is True
+
+def test_changing_connection_fields_resets_connection_status(tmp_path):
+ service=LLMService(tmp_path/"llm.json")
+ settings=LLMSettingsInput(provider_type="deepseek_glm",base_url="https://api.deepseek.com",model="deepseek-chat",api_key="secret",enabled=True)
+ service.save(settings); service._record("available",None)
+ value=service.save(settings.model_copy(update={"api_key":None,"model":"deepseek-reasoner"}))
+ assert value.last_connection_status=="untested"
+ assert value.effective_mode=="rule_fallback"
 
 def test_unsafe_llm_output_falls_back_without_execution(tmp_path,monkeypatch):
  import app.llm.service as module

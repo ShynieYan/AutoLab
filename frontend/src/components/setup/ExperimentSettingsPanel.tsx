@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { getModelCapabilities } from "../../api/client";
-import type { DatasetSummary } from "../../types/p0";
+import { getLLMSettings, getModelCapabilities } from "../../api/client";
+import type { DatasetSummary, LLMSettings } from "../../types/p0";
 import type {
   AgentOptimizationDraft,
   AIReview,
@@ -58,6 +58,7 @@ export function ExperimentSettingsPanel(props: Props) {
   const [modelError, setModelError] = useState<string | null>(null);
   const [featureQuery, setFeatureQuery] = useState("");
   const [featureType, setFeatureType] = useState("all");
+  const [agentMode, setAgentMode] = useState<LLMSettings["agent_mode_effective"]>("rule_based");
 
   useEffect(() => {
     let active = true;
@@ -79,6 +80,10 @@ export function ExperimentSettingsPanel(props: Props) {
       active = false;
     };
   }, [review.dataset_facts.task_type]);
+
+  useEffect(() => {
+    void getLLMSettings().then((value) => setAgentMode(value.agent_mode_effective)).catch(() => setAgentMode("rule_based"));
+  }, []);
 
   const targetQuestion = review.questions.find(
     (item) => item.question_code === "CONFIRM_TARGET",
@@ -503,6 +508,12 @@ export function ExperimentSettingsPanel(props: Props) {
           </div>
           <span className="studio-status-pill">默认主流程</span>
         </div>
+        <div className="studio-alert success">当前优化模式：{agentMode === "llm_guided" ? "DeepSeek 辅助自动优化" : agentMode === "rule_fallback" ? "规则自动优化（DeepSeek 不可用，已回退）" : "规则自动优化"}</div>
+        <p className="studio-note">{agentMode === "llm_guided"
+          ? "运行过程中调用 DeepSeek 生成优化建议。建议通过安全检查和执行能力检查后，才可能被 Agent 自动采纳。"
+          : agentMode === "rule_fallback"
+            ? "DeepSeek 当前不可用，本次任务将使用 AutoLab 内置规则自动优化，不调用 DeepSeek。"
+            : "使用 AutoLab 内置规则进行自动优化，不调用 DeepSeek。"}</p>
         {executionMode === "agent_optimization" ? (
           <AgentDraftSettings
             value={agentDraft}

@@ -164,6 +164,17 @@ export function decisionReasonLabel(code?: string | null) {
         budget_exhausted: "优化预算已用完",
         permission_denied: "操作超出授权范围",
         action_completed: "优化动作已完成",
+        LLM_NOT_CONFIGURED: "DeepSeek 未配置，已使用规则自动优化",
+        LLM_UNAVAILABLE: "DeepSeek 不可用，已使用规则自动优化",
+        LLM_CALL_FAILED: "DeepSeek 调用失败，已安全回退",
+        LLM_TIMEOUT: "DeepSeek 调用超时，已安全回退",
+        LLM_INVALID_JSON: "DeepSeek 返回格式异常，已安全回退",
+        LLM_INVALID_SCHEMA: "DeepSeek Proposal 字段不符合协议",
+        LLM_POLICY_REJECTED: "DeepSeek 建议未通过安全检查",
+        LLM_NO_ADOPTABLE_DELTA: "DeepSeek 建议没有可采纳动作",
+        LLM_NO_MATCHING_SAFE_CANDIDATE:
+          "DeepSeek 建议未匹配规则安全候选动作",
+        LLM_CONSERVATIVE_FALLBACK: "本轮采用规则自动优化",
       } as Record<string, string>
     )[code || ""] ?? "优化决策已记录"
   );

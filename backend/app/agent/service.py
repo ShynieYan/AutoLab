@@ -30,6 +30,10 @@ from app.automl.parameter_space import (
 )
 from app.agent.multi_objective import classification_objective_metrics, objective_value, threshold_satisfied
 from app.agent.class_imbalance import propose_oof_threshold, supports_class_weight, supports_threshold_tuning
+from app.agent.llm_guidance import classify_non_adoption, conservative_match, normalize_proposal_deltas
+from app.advisor.schemas import SuggestionRequest
+from app.advisor.service import ExperimentAdvisorService
+from app.llm.service import default_llm_service
 from app.results.context_store import default_results_context_store
 from app.run.schemas import RunStatus
 from app.run.service import start_run
@@ -39,6 +43,52 @@ from app.setup.dataset_context import load_dataset_summary
 
 
 def now(): return datetime.now(timezone.utc)
+
+def llm_fallback_audit(reason: str) -> tuple[str, str]:
+    return {
+        "llm_not_configured": (
+            "LLM_NOT_CONFIGURED",
+            "DeepSeek 尚未配置，本轮未调用 DeepSeek，已使用规则自动优化。",
+        ),
+        "llm_unavailable": (
+            "LLM_UNAVAILABLE",
+            "DeepSeek 当前不可用，本轮未获得结构化建议，已使用规则自动优化。",
+        ),
+        "llm_call_failed": (
+            "LLM_CALL_FAILED",
+            "DeepSeek 调用失败，本轮未生成结构化建议，已安全回退规则自动优化。",
+        ),
+        "llm_timeout": (
+            "LLM_TIMEOUT",
+            "DeepSeek 调用超时，本轮未生成结构化建议，已安全回退规则自动优化。",
+        ),
+        "llm_invalid_json": (
+            "LLM_INVALID_JSON",
+            "DeepSeek 返回格式异常，未生成可采纳的结构化建议；系统已安全回退，并采用规则自动优化。",
+        ),
+        "llm_invalid_schema": (
+            "LLM_INVALID_SCHEMA",
+            "DeepSeek 已返回 JSON，但 Proposal 字段不符合协议；系统已安全回退，并采用规则自动优化。",
+        ),
+        "policy_rejected": (
+            "LLM_POLICY_REJECTED",
+            "DeepSeek 已生成建议，但未通过安全检查；本轮已使用规则自动优化。",
+        ),
+        "no_adoptable_delta": (
+            "LLM_NO_ADOPTABLE_DELTA",
+            "DeepSeek 已生成建议并通过安全检查，但建议中没有可被 Agent 采纳的动作；本轮已使用规则自动优化。",
+        ),
+        "no_matching_safe_candidate": (
+            "LLM_NO_MATCHING_SAFE_CANDIDATE",
+            "DeepSeek 已生成建议并通过安全检查，但未匹配本轮规则安全候选动作；本轮已使用规则自动优化。",
+        ),
+    }.get(
+        reason,
+        (
+            "LLM_CONSERVATIVE_FALLBACK",
+            "DeepSeek 建议未进入执行链路，本轮已按保守策略使用规则自动优化。",
+        ),
+    )
 
 
 class AgentServiceError(ValueError):
@@ -79,9 +129,20 @@ class AgentService:
             control_mode=confirmed.experiment_control.mode, budget_grant=request.budget,
             permission_envelope=permission,
         )
-        session = AgentSession(status="awaiting_authorization", goal=request.goal, authorization=authorization, confirmed_plan_id=request.confirmed_plan_id)
+        llm_settings = default_llm_service.view()
+        requested_mode = request.agent_optimization_mode or llm_settings.agent_optimization_mode
+        effective_mode = "llm_guided" if requested_mode == "llm_guided" and llm_settings.agent_mode_effective == "llm_guided" else "rule_based"
+        session = AgentSession(
+            status="awaiting_authorization", goal=request.goal, authorization=authorization,
+            confirmed_plan_id=request.confirmed_plan_id, agent_optimization_mode=effective_mode,
+            llm_provider=llm_settings.provider_type if requested_mode == "llm_guided" else None,
+            llm_model=llm_settings.model if requested_mode == "llm_guided" else None,
+        )
         self.sessions.save(session.session_id, session)
         self._event(session, None, "session_created", "session", session.session_id, "user", "SESSION_CREATED", "已创建自主优化Session，等待用户授权。")
+        if requested_mode == "llm_guided" and effective_mode == "rule_based":
+            code, message = llm_fallback_audit("llm_unavailable")
+            self._event(session, None, "llm_guidance_fallback", "session", session.session_id, "system", code, message)
         return session
 
     def transition(self, session_id: str, target: str, expected_version: Optional[int] = None) -> AgentSession:
@@ -128,6 +189,7 @@ class AgentService:
         number = len(self.rounds.list_session(session_id)) + 1
         round_value = AgentRound(session_id=session_id, round_number=number, round_objective="建立基线实验" if number == 1 else "基于当前最佳结果生成优化候选")
         decision, action, candidate = self._candidate(session, round_value, plan, parent_plan_id)
+        round_value, decision, action = self._guide_candidate(session, round_value, decision, action, candidate, parent_plan_id)
         self.rounds.save(round_value.round_id, round_value.model_copy(update={"status": "ready", "decision_ids": [decision.decision_id], "action_ids": [action.action_id], "candidate_plan_id": candidate.candidate_plan_id}))
         self.objects.decisions.save(decision.decision_id, decision); self.objects.actions.save(action.action_id, action); self.objects.candidate_plans.save(candidate.candidate_plan_id, candidate)
         self._event(session, round_value.round_id, "decision_created", "decision", decision.decision_id, "rule_agent", "DECISION_CREATED", decision.reason, decision.insight_ids)
@@ -186,21 +248,57 @@ class AgentService:
                 current = self.sessions.update(current.model_copy(update={"status": "completed", "stop_resolution": stop, "ended_at": now()}), current.session_version)
                 self._event(current, current.current_round_id, "session_stopped", "session", session_id, "system", "NO_VALID_ACTION", str(exc))
                 return self.detail(session_id)
-        executable = self._compile(candidate)
+        try:
+            executable = self._compile(candidate)
+        except AgentServiceError as exc:
+            if round_value.llm_guidance and round_value.llm_guidance.get("candidate_delta"):
+                reason = "validator_rejected" if exc.code == "PLAN_VALIDATION_FAILED" else "compiler_rejected"
+                round_value = self._set_guidance_fallback(round_value, reason)
+            raise
+        except Exception:
+            if round_value.llm_guidance and round_value.llm_guidance.get("candidate_delta"):
+                round_value = self._set_guidance_fallback(round_value, "compiler_rejected")
+            raise
         if candidate.plan_deltas:
             candidate = candidate.model_copy(update={
                 "plan_deltas": [item.model_copy(update={"compiler_result": "passed"}) for item in candidate.plan_deltas],
             })
             self.objects.candidate_plans.save(candidate.candidate_plan_id, candidate)
+        # LLM guidance may update failure counters while the candidate is prepared.
+        # Always use the latest Session version for the budget gate and terminal audit update.
+        session = self._session(session_id)
         estimated_trials = self._estimated_trials(executable)
         remaining_trials = session.authorization.budget_grant.max_total_trials - session.budget_consumption.trials_used
         if estimated_trials > remaining_trials:
+            if round_value.llm_guidance and round_value.llm_guidance.get("candidate_delta"):
+                round_value = self._set_guidance_fallback(round_value, "budget_rejected")
             return self._stop_before_run_for_budget(
                 session,
                 round_value,
                 required_trials=estimated_trials,
                 remaining_trials=remaining_trials,
             )
+        if round_value.llm_guidance and round_value.llm_guidance.get("candidate_delta"):
+            guidance = {
+                **round_value.llm_guidance,
+                "adopted_by_agent": True,
+                "not_adopted_reason": None,
+                "fallback_reason": None,
+                "rule_fallback": False,
+                "final_decision_source": "llm_guided",
+            }
+            round_value = round_value.model_copy(update={"llm_guidance": guidance})
+            self.rounds.save(round_value.round_id, round_value)
+            current = self._session(session_id)
+            session = self.sessions.update(current.model_copy(update={
+                "llm_actions_adopted": min(2, current.llm_actions_adopted + 1),
+                "llm_consecutive_failures": 0,
+            }), current.session_version)
+            try:
+                ExperimentAdvisorService(runs=self.runs, plans=self.plans).mark_auto_adopted(guidance["proposal_id"])
+            except Exception:
+                pass
+            self._event(session, round_value.round_id, "llm_delta_adopted", "proposal", guidance["proposal_id"], "llm_guided", "LLM_DELTA_ADOPTED", "LLM Proposal 已通过 Policy Gate、权限、Validator、Compiler 与预算检查，由 Agent 自动采纳。", [guidance["candidate_delta"]["change_id"]])
         self.objects.executable_plans.save(executable.executable_plan_id, executable)
         for action_id in round_value.action_ids:
             action_value = self.objects.actions.get(action_id)
@@ -297,6 +395,171 @@ class AgentService:
             lineage=self.lineage.list_session(session_id),
             pareto_summary=self._pareto_summary(session, round_values),
         )
+
+    def _guide_candidate(self, session, round_value, decision, action, candidate, parent_plan_id):
+        if session.agent_optimization_mode != "llm_guided" or session.llm_guidance_disabled:
+            return round_value, decision, action
+        evidence_run_id = self._candidate_evidence_run_id(session, parent_plan_id)
+        if not evidence_run_id:
+            guidance = {
+                "llm_called": False, "proposal_generated": False,
+                "proposal_id": None, "proposal_summary": [],
+                "policy_gate_result": {"passed": False, "rejection_reasons": ["evidence_insufficient"]},
+                "accepted_deltas": [], "rejected_deltas": [],
+                "accepted_delta_count": 0, "rejected_delta_count": 0,
+                "adopted_by_agent": False,
+                "not_adopted_reason": "evidence_insufficient",
+                "fallback_reason": "conservative_rule_fallback",
+                "rule_fallback": True,
+                "final_decision_source": "rule_fallback",
+            }
+            return round_value.model_copy(update={"llm_guidance": guidance}), decision, action
+        advisor = ExperimentAdvisorService(runs=self.runs, plans=self.plans)
+        proposal = None
+        try:
+            proposal = advisor.generate(evidence_run_id, SuggestionRequest(mode="llm"))
+            if not proposal.llm_usage.get("used"):
+                guidance = {
+                    "llm_called": True, "proposal_generated": False,
+                    "proposal_id": proposal.proposal_id,
+                    "proposal_summary": [item.message for item in proposal.observations],
+                    "policy_gate_result": {
+                        "passed": False,
+                        "rule_version": "proposal-policy-v1",
+                        "checked_rules": [],
+                        "rejection_reasons": [
+                            getattr(proposal, "fallback_code", None) or "llm_unavailable"
+                        ],
+                    },
+                    "accepted_deltas": [], "rejected_deltas": [],
+                    "accepted_delta_count": 0, "rejected_delta_count": 0,
+                    "adopted_by_agent": False,
+                    "not_adopted_reason": getattr(proposal, "fallback_code", None) or "llm_unavailable",
+                    "fallback_reason": getattr(proposal, "fallback_code", None) or "llm_unavailable",
+                    "rule_fallback": True,
+                    "final_decision_source": "rule_fallback",
+                }
+                fallback_reason = getattr(proposal, "fallback_code", None) or "llm_unavailable"
+                code, message = llm_fallback_audit(fallback_reason)
+                self._event(session, round_value.round_id, "llm_guidance_fallback", "proposal", proposal.proposal_id, "system", code, message, [proposal.proposal_id])
+                self._record_llm_failure(session)
+                return round_value.model_copy(update={"llm_guidance": guidance}), decision, action
+            remaining = session.authorization.budget_grant.max_total_trials - session.budget_consumption.trials_used
+            normalized = normalize_proposal_deltas(
+                proposal.proposed_deltas,
+                allowed_actions=set(session.authorization.permission_envelope.allowed_actions),
+                remaining_trials=max(0, remaining),
+                session_adopted_count=session.llm_actions_adopted,
+            )
+            selected = next((item for item in normalized.accepted if conservative_match(item, action.action_type)), None)
+            rejected = list(normalized.rejected)
+            for item in normalized.accepted:
+                if item is not selected:
+                    rejected.append({**item, "reason": "rule_conflict_conservative_fallback"})
+            if not proposal.policy_gate_result.passed or selected is None:
+                reason = classify_non_adoption(
+                    policy_passed=proposal.policy_gate_result.passed,
+                    adoptable_delta_count=len(normalized.accepted),
+                )
+                guidance = {
+                    "llm_called": True, "proposal_generated": True,
+                    "proposal_id": proposal.proposal_id,
+                    "proposal_summary": [item.message for item in proposal.observations],
+                    "policy_gate_result": proposal.policy_gate_result.model_dump(mode="json"),
+                    "accepted_deltas": [], "rejected_deltas": rejected,
+                    "accepted_delta_count": 0, "rejected_delta_count": len(rejected),
+                    "adopted_by_agent": False,
+                    "not_adopted_reason": reason,
+                    "fallback_reason": "conservative_rule_fallback",
+                    "rule_fallback": True,
+                    "final_decision_source": "rule_fallback",
+                }
+                code, message = llm_fallback_audit(reason)
+                self._event(session, round_value.round_id, "llm_guidance_fallback", "proposal", proposal.proposal_id, "system", code, message, [proposal.proposal_id])
+                return round_value.model_copy(update={"llm_guidance": guidance}), decision, action
+            guidance = {
+                "llm_called": True, "proposal_generated": True,
+                "proposal_id": proposal.proposal_id,
+                "proposal_summary": [item.message for item in proposal.observations],
+                "policy_gate_result": proposal.policy_gate_result.model_dump(mode="json"),
+                "candidate_delta": selected, "accepted_deltas": [selected],
+                "rejected_deltas": rejected,
+                "accepted_delta_count": 1, "rejected_delta_count": len(rejected),
+                "adopted_by_agent": False,
+                "not_adopted_reason": None,
+                "fallback_reason": None,
+                "rule_fallback": False,
+                "final_decision_source": "llm_guided",
+            }
+            return (
+                round_value.model_copy(update={"llm_guidance": guidance}),
+                decision.model_copy(update={"source": "llm_guided"}),
+                action.model_copy(update={
+                    "source": "llm_guided", "provider": proposal.provider,
+                    "proposal_id": proposal.proposal_id,
+                }),
+            )
+        except Exception:
+            proposal_generated = proposal is not None
+            reason = "no_adoptable_delta" if proposal_generated else "llm_call_failed"
+            guidance = {
+                "llm_called": True,
+                "proposal_generated": proposal_generated,
+                "proposal_id": getattr(proposal, "proposal_id", None),
+                "proposal_summary": [
+                    item.message for item in getattr(proposal, "observations", [])
+                ],
+                "policy_gate_result": (
+                    proposal.policy_gate_result.model_dump(mode="json")
+                    if proposal_generated
+                    else {"passed": False, "rejection_reasons": ["llm_error"]}
+                ),
+                "accepted_deltas": [], "rejected_deltas": [],
+                "accepted_delta_count": 0, "rejected_delta_count": 0,
+                "adopted_by_agent": False,
+                "not_adopted_reason": reason,
+                "fallback_reason": "conservative_rule_fallback" if proposal_generated else reason,
+                "rule_fallback": True,
+                "final_decision_source": "rule_fallback",
+            }
+            code, message = llm_fallback_audit(reason)
+            self._event(session, round_value.round_id, "llm_guidance_fallback", "session", session.session_id, "system", code, message)
+            if not proposal_generated:
+                self._record_llm_failure(session)
+            return round_value.model_copy(update={"llm_guidance": guidance}), decision, action
+
+    def _set_guidance_fallback(self, round_value, reason):
+        rejected = [
+            *round_value.llm_guidance.get("rejected_deltas", []),
+            *[
+                {**item, "reason": reason}
+                for item in round_value.llm_guidance.get("accepted_deltas", [])
+            ],
+        ]
+        guidance = {
+            **round_value.llm_guidance,
+            "candidate_delta": None,
+            "accepted_deltas": [],
+            "rejected_deltas": rejected,
+            "accepted_delta_count": 0,
+            "rejected_delta_count": len(rejected),
+            "adopted_by_agent": False,
+            "not_adopted_reason": reason,
+            "fallback_reason": reason,
+            "rule_fallback": True,
+            "final_decision_source": "rule_fallback",
+        }
+        updated = round_value.model_copy(update={"llm_guidance": guidance})
+        self.rounds.save(updated.round_id, updated)
+        return updated
+
+    def _record_llm_failure(self, session):
+        current = self._session(session.session_id)
+        failures = current.llm_consecutive_failures + 1
+        self.sessions.update(current.model_copy(update={
+            "llm_consecutive_failures": failures,
+            "llm_guidance_disabled": failures >= 2,
+        }), current.session_version)
 
     def _candidate(self, session, round_value, parent_plan, parent_plan_id):
         insights = []

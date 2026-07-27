@@ -5,6 +5,7 @@ from pathlib import Path
 from threading import RLock
 from urllib import request as urlrequest
 from urllib.error import URLError, HTTPError
+from urllib.parse import urlparse
 
 from app.core.config import SETTINGS_DIR
 from app.llm.schemas import DraftResponse, LLMSettingsInput, LLMSettingsView, SafeDraftRequest
@@ -21,19 +22,39 @@ class LLMService:
         if self.path.is_file():
             try: return json.loads(self.path.read_text("utf-8"))
             except (OSError, ValueError): pass
-        return {"provider_type":"disabled","base_url":"","model":"","api_key":"","timeout_seconds":30,"enabled":False,"privacy_mode":True,"last_connection_status":"untested","last_connection_error":None,"updated_at":datetime.now(timezone.utc).isoformat()}
+        return {"provider_type":"disabled","base_url":"","model":"","api_key":"","timeout_seconds":30,"enabled":False,"privacy_mode":True,"agent_optimization_mode":"rule_based","last_connection_status":"untested","last_connection_error":None,"updated_at":datetime.now(timezone.utc).isoformat()}
 
     def view(self):
         raw = self._raw(); enabled = bool(raw["enabled"] and raw["provider_type"] != "disabled")
         effective = "llm" if enabled and raw["last_connection_status"] == "available" else "rule_fallback" if enabled else "rule"
-        return LLMSettingsView(**{k: raw[k] for k in ("provider_type","base_url","model","timeout_seconds","enabled","privacy_mode","last_connection_status","last_connection_error","updated_at")}, api_key_configured=bool(raw.get("api_key")), effective_mode=effective)
+        requested = raw.get("agent_optimization_mode", "rule_based")
+        agent_effective = "llm_guided" if requested == "llm_guided" and effective == "llm" else "rule_fallback" if requested == "llm_guided" else "rule_based"
+        return LLMSettingsView(**{k: raw[k] for k in ("provider_type","base_url","model","timeout_seconds","enabled","privacy_mode","last_connection_status","last_connection_error","updated_at")}, api_key_configured=bool(raw.get("api_key")), effective_mode=effective, agent_optimization_mode=requested, agent_mode_effective=agent_effective)
 
     def save(self, value: LLMSettingsInput):
         with self._lock:
             old = self._raw(); data = value.model_dump()
             data["privacy_mode"] = True
             data["api_key"] = value.api_key if value.api_key is not None else old.get("api_key", "")
-            data.update(last_connection_status="untested", last_connection_error=None, updated_at=datetime.now(timezone.utc).isoformat())
+            connection_fields = (
+                "provider_type", "base_url", "model", "api_key",
+                "timeout_seconds", "enabled",
+            )
+            connection_changed = any(
+                data.get(field) != old.get(field)
+                for field in connection_fields
+            )
+            data.update(
+                last_connection_status=(
+                    "untested" if connection_changed
+                    else old.get("last_connection_status", "untested")
+                ),
+                last_connection_error=(
+                    None if connection_changed
+                    else old.get("last_connection_error")
+                ),
+                updated_at=datetime.now(timezone.utc).isoformat(),
+            )
             self.path.parent.mkdir(parents=True, exist_ok=True); tmp=self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8"); tmp.replace(self.path)
         return self.view()
@@ -77,28 +98,78 @@ class LLMService:
             raise RuntimeError("LLM unavailable")
         safe = self.safe_payload(safe_context)
         prompt = (
-            "You are an experiment advisor, not an agent. Return one JSON object with keys "
-            "observations, risks, proposed_changes. observations items: kind (observed_fact, "
-            "inferred_issue, recommendation), message, evidence. proposed_changes items: change_id, "
-            "field, operation, proposed_value, reason, evidence, requires_reauthorization=true, "
-            "executable=false. Allowed fields only: models, search_budget, metric, validation, reproduce, "
-            "model_package, deployment_validation, data_risk_review. Never change target/group/raw data, "
-            "never run, deploy, confirm, or call an agent. Write all user-facing message, reason, risk, and "
-            "evidence text in Simplified Chinese. Use only this summary:\n" +
+            "You are a proposal source, never an executor. Return JSON only: one concise JSON object with keys "
+            "observations, risks, proposed_deltas, expected_benefits, expected_costs. "
+            "observations items: kind (observed_fact, inferred_issue, recommendation), message, evidence. "
+            "proposed_deltas items: change_id, delta_type, field, operation, proposed_value, reason, "
+            "evidence, estimated_trial_delta (integer, must be <= 0), requires_reauthorization=true, executable=false. "
+            "delta_type must be one of add_candidate_model, remove_candidate_model, adjust_search_budget, "
+            "adjust_model_search_space, adjust_trial_allocation, adjust_model_complexity, class_weight, "
+            "threshold_tuning, rerun, generate_artifact. operation must be one of add, remove, decrease, "
+            "reallocate, narrow, expand, set, review, create, replace. "
+            "Allowed fields only: models, search_budget, search_space, trial_allocation, model_complexity, "
+            "class_weight, threshold, rerun, report, model_package, deployment_validation. "
+            "Never modify target, group, metric, validation, labels, raw data, confirmed plan, or total budget. "
+            "Never start a run, create an Agent Action, bypass validators/compiler, upload data, or deploy. "
+            "Use only the provided summaries; do not request files, rows, paths, credentials, or logs. "
+            "Return at most 2 proposed_deltas and at most 3 observations. Do not wrap JSON in Markdown. "
+            'Example JSON: {"observations":[{"kind":"observed_fact","message":"模型排名已记录",'
+            '"evidence":["model_evaluation_summary"]}],"risks":[],"proposed_deltas":[],'
+            '"expected_benefits":[],"expected_costs":[]}. '
+            "Write user-facing text in Simplified Chinese. Use only this summary:\n" +
             json.dumps(safe, ensure_ascii=False)
         )
         endpoint = raw["base_url"].rstrip("/") + ("/api/chat" if raw["provider_type"] == "ollama" else "/chat/completions")
-        body = {"model": raw["model"], "messages": [{"role": "user", "content": prompt}], "stream": False}
+        body = {
+            "model": raw["model"],
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": False,
+            "max_tokens": 4096,
+        }
         if raw["provider_type"] == "ollama": body["format"] = "json"
-        else: body["response_format"] = {"type": "json_object"}
+        else:
+            body["response_format"] = {"type": "json_object"}
+            if urlparse(raw["base_url"]).hostname == "api.deepseek.com":
+                # V4 defaults to thinking mode. Proposal JSON is more stable and
+                # cheaper in deterministic non-thinking mode.
+                body["thinking"] = {"type": "disabled"}
         headers = {"Content-Type": "application/json"}
         if raw.get("api_key"): headers["Authorization"] = "Bearer " + raw["api_key"]
         with urlrequest.urlopen(urlrequest.Request(endpoint, data=json.dumps(body).encode(), headers=headers, method="POST"), timeout=raw["timeout_seconds"]) as resp:
             result = json.loads(resp.read())
         content = (result.get("message") or {}).get("content") if raw["provider_type"] == "ollama" else result["choices"][0]["message"]["content"]
         if not isinstance(content, str): raise ValueError("LLM response content missing")
-        parsed = json.loads(content)
+        finish_reason = None if raw["provider_type"] == "ollama" else result["choices"][0].get("finish_reason")
+        if finish_reason == "length":
+            raise ValueError("LLM JSON response truncated")
+        parsed = self.parse_json_object(content)
         return parsed, {"requested": True, "used": True, "prompt_tokens": (result.get("usage") or {}).get("prompt_tokens"), "completion_tokens": (result.get("usage") or {}).get("completion_tokens")}
+
+    @staticmethod
+    def parse_json_object(content: str) -> dict:
+        """Accept strict JSON and harmless Markdown fences, but never repair semantics."""
+        value = content.strip()
+        if not value:
+            raise ValueError("LLM response content empty")
+        if value.startswith("```"):
+            lines = value.splitlines()
+            if lines and lines[0].strip().casefold() in {"```", "```json"}:
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            value = "\n".join(lines).strip()
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            start = value.find("{")
+            if start < 0:
+                raise
+            parsed, end = json.JSONDecoder().raw_decode(value[start:])
+            if value[start + end:].strip() not in {"", "```"}:
+                raise ValueError("Unexpected text after LLM JSON object")
+        if not isinstance(parsed, dict):
+            raise ValueError("Structured JSON object required")
+        return parsed
 
     @classmethod
     def safe_payload(cls, value):

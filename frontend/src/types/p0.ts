@@ -640,6 +640,12 @@ export type AgentSession = {
   session_version: number;
   status: string;
   confirmed_plan_id: string;
+  agent_optimization_mode: "rule_based" | "llm_guided";
+  llm_provider: string | null;
+  llm_model: string | null;
+  llm_actions_adopted: number;
+  llm_consecutive_failures: number;
+  llm_guidance_disabled: boolean;
   goal: {
     goal_id: string;
     revision: number;
@@ -729,6 +735,18 @@ export type AgentRound = {
     deployment_friendly: boolean;
     guardrails: Array<{ guardrail_id: string; label: string; status: "satisfied" | "violated" | "evidence_missing" | "unsupported"; actual_value: number | null; threshold: number | null; class_label: string | null; reason: string; required: boolean }>;
   } | null;
+  llm_guidance: {
+    llm_called: boolean; proposal_generated: boolean; proposal_id: string | null; proposal_summary: string[];
+    policy_gate_result: { passed: boolean; rejection_reasons: string[] };
+    accepted_deltas: Array<Record<string, unknown>>; rejected_deltas: Array<Record<string, unknown>>;
+    accepted_delta_count: number; rejected_delta_count: number;
+    adopted_by_agent: boolean;
+    not_adopted_reason: string | null;
+    fallback_reason: string | null;
+    rule_fallback: boolean;
+    final_decision_source: "rule_based" | "llm_guided" | "rule_fallback";
+    candidate_delta?: Record<string, unknown> | null;
+  } | null;
 };
 export type AgentDecision = {
   decision_id: string;
@@ -736,13 +754,16 @@ export type AgentDecision = {
   insight_ids: string[];
   decision_type: string;
   reason: string;
-  source: "rule_based";
+  source: "rule_based" | "llm_guided";
 };
 export type AgentAction = {
   action_id: string;
   decision_id: string;
   round_id: string;
   action_type: string;
+  source: "rule_based" | "llm_guided";
+  provider: string | null;
+  proposal_id: string | null;
   status: string;
   trigger: Record<string, unknown>;
   operations: Array<Record<string, unknown>>;
@@ -996,6 +1017,8 @@ export type LLMSettings = {
   last_connection_error: string | null;
   updated_at: string;
   effective_mode: "rule" | "llm" | "rule_fallback";
+  agent_optimization_mode: "rule_based" | "llm_guided";
+  agent_mode_effective: "rule_based" | "llm_guided" | "rule_fallback";
 };
 export type AlgorithmReportManifest = {
   schema_version: "1.0";
@@ -1026,26 +1049,22 @@ export type DeploymentCodePreview = {
 };
 export type AdvisorChange = {
   change_id: string;
-  field:
-    | "models"
-    | "search_budget"
-    | "metric"
-    | "validation"
-    | "reproduce"
-    | "model_package"
-    | "deployment_validation"
-    | "data_risk_review";
+  delta_type: string;
+  field: string;
   operation: string;
   proposed_value: unknown;
   reason: string;
   evidence: string[];
+  estimated_trial_delta: number;
   requires_reauthorization: boolean;
   executable: false;
 };
 export type ExperimentSuggestion = {
   schema_version: "1.0";
+  proposal_id: string;
   suggestion_id: string;
   source_run_id: string;
+  source_agent_session_id: string | null;
   provider: string;
   model: string;
   created_at: string;
@@ -1058,6 +1077,7 @@ export type ExperimentSuggestion = {
     evidence: string[];
   }>;
   risks: string[];
+  proposed_deltas: AdvisorChange[];
   proposed_changes: AdvisorChange[];
   expected_benefits: string[];
   expected_costs: string[];
@@ -1068,12 +1088,22 @@ export type ExperimentSuggestion = {
     field: string | null;
     summary: string;
   }>;
+  evidence_refs: ExperimentSuggestion["evidence_references"];
   limitations: string[];
-  status: "draft" | "rejected" | "converted" | "abandoned";
+  policy_gate_result: {
+    passed: boolean;
+    rule_version: "proposal-policy-v1";
+    checked_rules: string[];
+    rejection_reasons: string[];
+  };
+  validation_status: "policy_passed" | "policy_rejected" | "candidate_validated" | "candidate_validation_failed";
+  status: "draft" | "rejected" | "converted" | "auto_adopted" | "abandoned";
   can_create_draft: boolean;
+  adopted_by_agent: boolean;
   fallback_reason: string | null;
 };
 export type AdvisorCandidateDraft = {
+  proposal_id: string;
   suggestion_id: string;
   source_run_id: string;
   source_plan_id: string;
