@@ -3,6 +3,8 @@ node_modules/
 __pycache__/
 *.pyc
 dist/
+frontend/test-results/
+frontend/playwright-report/
 .env
 .idea/
 .codex/*
