@@ -5,6 +5,7 @@ import type { PageKey } from "../app/App";
 import { compareExperiments, getExperimentHistory } from "../api/client";
 import type { ExperimentDetailTab } from "./ExperimentDetailPage";
 import type { ExperimentComparisonResponse, ExperimentHistoryItem } from "../types/p0";
+import { FeedbackState } from "../components/feedback/FeedbackState";
 
 type Props = { navigate: (page: PageKey) => void; openExperiment: (runId: string, tab?: ExperimentDetailTab) => void };
 
@@ -65,7 +66,7 @@ export function ExperimentHistoryPage({ openExperiment }: Props) {
         <td data-label="实验" className="history-experiment-cell" title={item.experiment_name}><strong>{item.experiment_name}</strong><small className="table-subline" title={item.run_id}>Run {shortRunId(item.run_id)}</small></td><td data-label="数据集" className="history-dataset-cell" title={item.dataset_name ?? item.dataset_id ?? "未记录"}><span>{item.dataset_name ?? item.dataset_id ?? "未记录"}</span></td><td data-label="状态"><Status value={item.status} /></td>
         <td data-label="最佳结果" className="history-result-cell" title={item.best_model_display_name ?? item.best_model ?? "尚未产生"}><span>{item.best_model_display_name ?? item.best_model ?? "尚未产生"}</span><small className="table-subline numeric-cell">{item.metric ?? "指标未记录"}: {typeof item.best_score === "number" ? item.best_score.toFixed(4) : "-"}</small></td>
         <td data-label="创建时间" className="history-time-cell"><time dateTime={item.created_time}>{formatCreatedTime(item.created_time)}</time><small className="table-subline">{formatCreatedDate(item.created_time)}</small></td><td data-label="操作" className="history-action-cell"><div className="history-row-actions"><button onClick={() => openExperiment(item.run_id, item.status.toLowerCase() === "failed" ? "audit" : "results")}>{historyActionLabel(item.status)} <ArrowRight size={14} /></button></div></td>
-      </tr>)}</tbody></table></div> : <section className="history-empty"><h3>{view.emptyTitle}</h3><p>{view.emptyDescription}</p></section>}
+      </tr>)}</tbody></table></div> : <FeedbackState className="history-empty" title={view.emptyTitle} description={view.emptyDescription} />}
       <div className="pagination"><button className="secondary-button" disabled={page <= 1} onClick={() => void load(page - 1)}>上一页</button><span>{page} / {pageCount}</span><button className="secondary-button" disabled={page >= pageCount} onClick={() => void load(page + 1)}>下一页</button></div>
     </section>
     {comparison ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">可比性优先</span><h2>实验对比</h2></div><span className="studio-status-pill">{comparison.comparability?.status ?? (comparison.result_comparison.directly_comparable ? "comparable" : "not comparable")}</span></div>{comparison.comparability?.reasons.map((reason) => <p className="studio-note" key={reason}>{reason}</p>)}<div className="detail-fact-grid"><Fact label={comparison.experiment_a.experiment_name} value={comparison.result_comparison.best_score_a ?? "-"} /><Fact label={comparison.experiment_b.experiment_name} value={comparison.result_comparison.best_score_b ?? "-"} /><Fact label="差值" value={comparison.result_comparison.directly_comparable ? comparison.result_comparison.score_delta ?? "-" : "不可直接比较"} /></div></section> : null}

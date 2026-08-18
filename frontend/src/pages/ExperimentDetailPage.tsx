@@ -16,6 +16,7 @@ import type {
 } from "../types/p0";
 import { HistoricalExperimentSnapshot } from "../components/history/HistoricalExperimentSnapshot";
 import { StepPills } from "../components/StepPills";
+import { FeedbackState } from "../components/feedback/FeedbackState";
 
 export type ExperimentDetailTab = "design" | "plan" | "overview" | "results" | "reports" | "advisor" | "reproducibility" | "lineage" | "model-package" | "deployment" | "intelligence" | "audit";
 
@@ -222,7 +223,7 @@ function Evidence({ label, value }: { label: string; value: unknown }) { return 
 function KeyValues({ values }: { values: Record<string, string> }) { return Object.keys(values).length ? <div className="evidence-list">{Object.entries(values).map(([key, value]) => <Evidence key={key} label={key} value={value} />)}</div> : <p className="studio-note">环境信息未保存。</p>; }
 function AssetStatus({ title, state, tab: _tab }: { title: string; state: string; tab: ExperimentDetailTab }) { return <article className="asset-status-card"><span>{title}</span><strong>{state}</strong></article>; }
 function InlineError({ message }: { message: string }) { return <div className="studio-alert danger" role="alert"><AlertTriangle size={18} />{message}</div>; }
-function ErrorPanel({ message, onRetry }: { message: string; onRetry?: () => void }) { return <section className="studio-panel empty-state"><AlertTriangle size={26} /><h2>内容暂不可用</h2><p>{message}</p>{onRetry ? <button className="secondary-button" onClick={onRetry}>重试</button> : null}</section>; }
+function ErrorPanel({ message, onRetry }: { message: string; onRetry?: () => void }) { return <FeedbackState tone="warning" title="内容暂不可用" description={message} action={onRetry ? <button className="secondary-button" onClick={onRetry}>重试</button> : null} />; }
 function Empty({ text }: { text: string }) { return <section className="studio-panel empty-state"><p>{text}</p></section>; }
 function DetailSkeleton() { return <><div className="detail-skeleton wide" /><div className="detail-skeleton" /><div className="detail-skeleton tall" /></>; }
 function statusLabel(value?: string) { return ({ completed: "已完成", failed: "失败", running: "进行中", queued: "等待运行" } as Record<string, string>)[value?.toLowerCase() ?? ""] ?? value ?? "未知"; }

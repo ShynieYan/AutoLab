@@ -115,7 +115,7 @@ export function ExperimentResultPage({
     </section>;
   }
   if (restoring && !runStatus) {
-    return <section className="studio-page core-console-page"><section className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在恢复实验结果…</strong></section></section>;
+    return <section className="studio-page core-console-page"><FeedbackState tone="loading" title="正在恢复实验结果" description="正在读取该 Run 保存的结果摘要。" /></section>;
   }
   if (!runStatus) return <EmptyState navigate={navigate} />;
 
@@ -134,7 +134,7 @@ export function ExperimentResultPage({
       <Metric label="Run ID" value={runStatus.run_id ?? "正在生成"}/>
     </section>
     {error ? <div className="studio-alert danger">{error}</div> : null}
-    {loading && !result ? <section className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在加载实验结果…</strong></section> : null}
+    {loading && !result ? <FeedbackState tone="loading" title="正在加载实验结果" description="结果就绪后将显示结论、评估、交付和运行审计。" /> : null}
 
     {!result && runFailed ? <FeedbackState tone="danger" title="实验执行失败" description="实验没有生成可评估结果，运行审计仍保留后端返回的失败阶段和运行记录。" action={<button className="secondary-button" type="button" onClick={() => navigate("run")}>返回运行页</button>} /> : null}
 

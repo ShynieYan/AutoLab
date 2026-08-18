@@ -69,10 +69,6 @@ export function SettingsPage() {
       <p className="studio-note">用户选择：{agentModeLabel(form.agent_optimization_mode)}</p>
       <p className="studio-note">Provider / Model / 连接状态：{llm?.provider_type ?? "未读取"} / {llm?.model || "未配置"} / {providerConnectionLabel(llm?.last_connection_status)}</p>
       {fallbackMessage ? <div className="studio-alert warning" role="alert">{fallbackMessage}</div> : null}
-      <div className="studio-alert">
-        <strong>隐私边界</strong>
-        <p>不会发送原始 CSV 行、模型文件、密钥、本地路径或完整日志。LLM 不能修改目标字段；DeepSeek 不能修改 Target / Group / Metric / Validation，也不能增加总预算。</p>
-      </div>
     </section>
     <section className="studio-panel settings-connection-panel">
       <div className="studio-section-heading"><div><span className="studio-kicker">LLM 设置</span><h2>安全接入与规则回退</h2></div><ShieldCheck/></div>
@@ -88,8 +84,13 @@ export function SettingsPage() {
       {llm?.last_connection_error ? <p className="studio-note">最近连接失败：{llm.last_connection_error}</p> : null}
       <div className="studio-actions"><button className="primary-button" disabled={busy} onClick={() => void save()}>保存设置</button><button className="secondary-button" disabled={busy || !llm} onClick={() => void test()}>测试已保存配置</button></div>
     </section>
+    <section className="studio-panel settings-privacy-panel">
+      <div className="studio-section-heading"><div><span className="studio-kicker">Privacy Boundary</span><h2>隐私边界与 Agent 权限</h2></div><ShieldCheck/></div>
+      <p className="studio-note">不会发送原始 CSV 行、模型文件、密钥、本地路径或完整日志。</p>
+      <div className="studio-alert"><strong>不可修改项</strong><p>LLM 不能修改目标字段；DeepSeek 不能修改 Target / Group / Metric / Validation，也不能增加总预算。</p></div>
+    </section>
     <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">Workspace 治理</span><h2>本地数据占用</h2></div><Database/></div><p className="studio-note">{inventory?.retention_policy ?? "正在读取…"}</p><div className="studio-metric-strip"><Metric label="文件总数" value={inventory?.total_file_count ?? "-"}/><Metric label="总占用" value={formatBytes(inventory?.total_size_bytes ?? 0)}/></div><div className="studio-actions"><button className="secondary-button" disabled={busy} onClick={() => void load()}><RefreshCcw size={16}/>刷新</button><button className="secondary-button" disabled={busy} onClick={() => void preview()}><Trash2 size={16}/>预览清理</button></div></section>
-    {plan ? <section className="studio-panel"><h2>安全清理预览</h2><p>{plan.deletable_file_count} 个文件，{formatBytes(plan.deletable_size_bytes)}</p><button className="primary-button" disabled={busy || !plan.deletable_file_count} onClick={() => void execute()}>确认清理</button></section> : null}
+    {plan ? <section className="studio-panel settings-danger-panel"><h2>安全清理预览</h2><p>{plan.deletable_file_count} 个文件，{formatBytes(plan.deletable_size_bytes)}</p><button className="secondary-button danger-button" disabled={busy || !plan.deletable_file_count} onClick={() => void execute()}>确认清理</button></section> : null}
   </section>;
 }
 

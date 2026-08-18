@@ -146,7 +146,7 @@ function decisionsFromPlan(plan: ExperimentPlan): PlanPreviewV2["decisions"] {
 }
 
 function SnapshotNotice({ snapshot }: { snapshot: ExperimentDesignSnapshot }) {
-  return <section className="studio-alert warning historical-readonly-notice" role="status"><LockKeyhole size={19}/><div><strong>历史快照 · 仅供查看</strong><p>展示的是 Run {snapshot.run_id} 启动时保存的设置；不能修改、重新确认或重复启动。</p>{snapshot.limitations.map((item) => <small key={item}>{item}</small>)}</div></section>;
+  return <section className="studio-alert warning historical-readonly-notice" role="status"><LockKeyhole size={19}/><div><strong>历史快照 · 仅供查看</strong><p>展示的是 Run {snapshot.run_id} 启动时保存的设置；不能修改、重新确认或重复启动。</p>{snapshot.limitations.map((item) => <small key={item}>{limitationLabel(item)}</small>)}</div></section>;
 }
 
 function MissingSnapshot({ snapshot, plan }: { snapshot: ExperimentDesignSnapshot; plan?: ExperimentPlan }) {
@@ -162,6 +162,11 @@ function Fact({ label, value, decision }: { label: string; value: string; decisi
 }
 
 function sourceLabel(value: string) { return value === "user" ? "用户设置" : value === "planner" ? "系统推荐" : "系统默认"; }
+function limitationLabel(value: string) {
+  if (value.includes("未保存已确认方案")) return "当前 Run 记录未包含已确认方案；这通常表示实验创建于快照能力启用之前，现有实验计划仍会按记录只读展示。";
+  if (value.includes("未保存实验计划")) return "当前 Run 记录未包含可恢复的实验计划，因此无法展示完整设计；这不代表本次页面加载或保存操作失败。";
+  return value;
+}
 function templateLabel(value?: string) { return ({ performance: "性能优先", stability: "稳定性优先", minority: "少数类优先", deployment: "部署优先", custom: "自定义" } as Record<string, string>)[value ?? ""] ?? "未记录"; }
 function strengthLabel(rounds?: number, trials?: number) { return rounds === 2 && trials === 30 ? "快速" : rounds === 3 && trials === 100 ? "标准" : "自定义"; }
 function mutableFieldLabel(value: string) { return ({ class_imbalance: "类别不平衡策略", models: "候选模型", search_space: "搜索空间", trial_allocation: "Trial 分配", model_complexity: "模型复杂度" } as Record<string, string>)[value] ?? value; }

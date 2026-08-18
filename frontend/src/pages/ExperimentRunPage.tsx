@@ -79,7 +79,7 @@ export function ExperimentRunPage({ navigate, historicalRunId = null }: Props) {
     }).catch((reason) => setError(reason instanceof Error ? reason.message : "实验结果加载失败"));
   }, [result, runStatus]);
 
-  if (historicalLoading) return <section className="studio-page core-console-page"><StepPills current="run" navigate={navigate} historicalRunId={historicalRunId}/><div className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在恢复真实运行界面…</strong></div></section>;
+  if (historicalLoading) return <section className="studio-page core-console-page"><StepPills current="run" navigate={navigate} historicalRunId={historicalRunId}/><FeedbackState tone="loading" title="正在恢复真实运行界面" description="正在读取该 Run 保存的状态与执行证据。" /></section>;
 
   const historicalAgentSessionId = historicalSnapshot?.execution_mode === "agent_optimization" ? historicalSnapshot.agent_session?.session_id : null;
   if (historicalAgentSessionId) return <AgentRunWorkspace navigate={navigate} sessionId={historicalAgentSessionId} historicalRunId={historicalRunId} readOnly/>;

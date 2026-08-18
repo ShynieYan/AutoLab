@@ -18,6 +18,7 @@ import {
 } from "../../api/client";
 import { workflowStore } from "../../stores/workflowStore";
 import type { AgentSessionDetail, ExperimentRunStatus } from "../../types/p0";
+import { FeedbackState } from "../feedback/FeedbackState";
 import {
   actorLabel,
   agentElapsedSeconds,
@@ -342,10 +343,7 @@ export function AgentRunWorkspace({
     return (
       <section className="studio-page core-console-page">
         <StepPills current="run" navigate={navigate} historicalRunId={historicalRunId} />
-        <div className="studio-panel loading-state">
-          <RefreshCcw size={18} />
-          <strong>正在加载自主优化状态…</strong>
-        </div>
+        <FeedbackState tone="loading" title="正在加载自主优化状态" description="正在恢复 Agent 会话、轮次与预算使用情况。" />
       </section>
     );
   if (!detail)
