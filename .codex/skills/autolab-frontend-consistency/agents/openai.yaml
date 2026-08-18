@@ -1,0 +1,4 @@
+interface:
+  display_name: "AutoLab Frontend Consistency"
+  short_description: "Keep AutoLab frontend UI consistent and regression-safe"
+  default_prompt: "Use $autolab-frontend-consistency to implement this AutoLab frontend change without altering business behavior."

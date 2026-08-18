@@ -5,7 +5,11 @@ __pycache__/
 dist/
 .env
 .idea/
-.codex/
+.codex/*
+!.codex/skills/
+.codex/skills/*
+!.codex/skills/autolab-frontend-consistency/
+!.codex/skills/autolab-frontend-consistency/**
 .pytest_cache/
 
 # Backend runtime state is user/test data, not release source.
@@ -14,6 +18,7 @@ backend/workspace/
 # Local logs and temporary outputs.
 *.log
 *.tmp
+~$*.docx
 workspace/uploads/*
 workspace/experiments/*
 workspace/final_models/*
@@ -21,6 +26,7 @@ workspace/reports/*
 workspace/code_previews/*
 workspace/settings/*
 workspace/suggestions/*
+workspace/proposals/*
 workspace/demo_data/uat_*.csv
 !workspace/uploads/.gitkeep
 !workspace/experiments/.gitkeep

@@ -1,0 +1,19 @@
+{
+  "description": "AutoLab presentation-safe local demo manifest",
+  "contains_secrets": false,
+  "failed_experiment_available": false,
+  "recommended_runs": [
+    {
+      "run_id": "run-0bd575c4208e",
+      "purpose": "classification, Agent and DeepSeek audit, report"
+    },
+    {
+      "run_id": "run-511b6c14f39f",
+      "purpose": "regression, confirmed plan, model package and code preview"
+    },
+    {
+      "run_id": "run-69fa566f8c8c",
+      "purpose": "classification, completed Agent optimization and delivery"
+    }
+  ]
+}
