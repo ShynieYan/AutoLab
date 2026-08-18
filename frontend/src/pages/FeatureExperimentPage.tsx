@@ -110,7 +110,12 @@ export function FeatureExperimentPage({ navigate }: Props) {
       target: field === "target" ? decisions.target ?? null : session.semanticConfirmation.target,
       group: field === "group" ? decisions.group ?? null : session.semanticConfirmation.group
     };
-    setSession(invalidatePlan({ ...session, fieldDecisions: decisions, semanticConfirmation }));
+    setSession(invalidatePlan({
+      ...session,
+      fieldDecisions: decisions,
+      semanticConfirmation,
+      agentOptimizationDraft: { ...session.agentOptimizationDraft, authorizationConfirmed: true },
+    }));
     setSettingsError(null);
   }
 
@@ -123,7 +128,12 @@ export function FeatureExperimentPage({ navigate }: Props) {
       delete decisions.models;
       delete decisions.search_budget;
     }
-    setSession(invalidatePlan({ ...session, controlMode: mode, fieldDecisions: decisions }));
+    setSession(invalidatePlan({
+      ...session,
+      controlMode: mode,
+      fieldDecisions: decisions,
+      agentOptimizationDraft: { ...session.agentOptimizationDraft, authorizationConfirmed: true },
+    }));
     setSettingsError(null);
   }
 
@@ -171,7 +181,8 @@ export function FeatureExperimentPage({ navigate }: Props) {
         return;
       }
       if (!session.agentOptimizationDraft.authorizationConfirmed) {
-        setSettingsError("请在高级设置中确认自主优化目标和授权范围。");
+        setSettingsError("请在高级设置中确认自主优化目标和授权范围；确认不会立即运行。");
+        window.setTimeout(() => document.getElementById("agent-authorization-confirmation")?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
         return;
       }
     }
@@ -311,12 +322,12 @@ export function FeatureExperimentPage({ navigate }: Props) {
   }
 
   return (
-    <section className="studio-page setup-v2-page">
+    <section className="studio-page setup-v2-page core-console-page">
       <StepPills current="feature" navigate={navigate} />
       <header className="studio-page-header setup-v2-header">
-        <span className="studio-kicker">AI算法实验设计助手</span>
+        <span className="studio-kicker">AutoLab · 实验配置</span>
         <h1>结构化表格实验设计</h1>
-        <p>在此完成数据分析与实验设置；生成方案后前往“详细方案”检查并确认执行。</p>
+        <p>上传表格数据，设置目标字段和验证方式，由 Agent 自动完成模型验证与优化。</p>
       </header>
       {isReadOnly ? <div className="studio-alert warning" role="status"><div><strong>设置和方案已锁定</strong><p>{experimentLockedMessage}</p></div></div> : null}
       <fieldset className="setup-readonly-fieldset" disabled={isReadOnly} aria-disabled={isReadOnly}><div id="data-analysis"><DataAnalysisPanel dataset={dataset} review={session?.aiReview ?? null} loading={isReviewing} uploading={isUploading} error={analysisError} onFile={(file) => void handleFile(file)} onRetry={() => void analyze()} /></div></fieldset>

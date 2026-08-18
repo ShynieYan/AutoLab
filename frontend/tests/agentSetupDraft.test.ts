@@ -25,3 +25,18 @@ test("自主优化预算在提交前与Agent协议约束保持一致", () => {
   assert.deepEqual(validateAgentDraft(base), []);
   assert.match(validateAgentDraft({ ...base, maxRounds: 5, maxTotalTrials: 300 }).join(" "), /1–3.*1–100/);
 });
+
+test("Flash 限制始终进入 Agent 硬约束且不依赖部署优先开关", () => {
+  const confirmed = {
+    plan_id: "plan-flash", dataset_id: "dataset-1",
+    experiment_plan: {
+      metric: { primary: "macro_f1" }, target_column: "target", group_column: null,
+      resource_constraints: { flash_limit_enabled: true, flash_limit_kb: 512 },
+    },
+  } as ConfirmedSetupPlan;
+  const payload = buildAgentSessionPayload(confirmed, {
+    targetValue: null, maxRounds: 2, maxTotalTrials: 30, maxRuntimeMinutes: 30,
+    mutableFields: ["models"], authorizationConfirmed: true, considerModelSize: false,
+  });
+  assert.ok(payload.goal.constraints.some((item) => item.field === "flash_constraint" && item.hard));
+});

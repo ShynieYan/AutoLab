@@ -11,8 +11,7 @@ import type {
   ModelCapability,
 } from "../../types/setupV2";
 import { FeedbackState } from "../feedback/FeedbackState";
-import { capabilityLevelLabel } from "../presentation/displayLabels";
-import { ControlModeSelector } from "./ControlModeSelector";
+import { capabilityLevelLabel, metricLabel } from "../presentation/displayLabels";
 
 const NONE = "__none__";
 
@@ -39,14 +38,12 @@ export function ExperimentSettingsPanel(props: Props) {
   const {
     dataset,
     review,
-    controlMode,
     decisions,
     experimentName,
     error,
     loading,
     executionMode,
     agentDraft,
-    onControlMode,
     onDecision,
     onExecutionMode,
     onAgentDraft,
@@ -58,6 +55,12 @@ export function ExperimentSettingsPanel(props: Props) {
   const [modelError, setModelError] = useState<string | null>(null);
   const [featureQuery, setFeatureQuery] = useState("");
   const [featureType, setFeatureType] = useState("all");
+  const [modelQuery, setModelQuery] = useState("");
+  const [modelType, setModelType] = useState("all");
+  const [modelMode, setModelMode] = useState<"auto" | "all" | "manual">(
+    decisions.models ? "manual" : "auto",
+  );
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [agentMode, setAgentMode] = useState<LLMSettings["agent_mode_effective"]>("rule_based");
 
   useEffect(() => {
@@ -85,21 +88,29 @@ export function ExperimentSettingsPanel(props: Props) {
     void getLLMSettings().then((value) => setAgentMode(value.agent_mode_effective)).catch(() => setAgentMode("rule_based"));
   }, []);
 
+  useEffect(() => {
+    if (error?.includes("高级设置")) setAdvancedOpen(true);
+  }, [error]);
+
   const targetQuestion = review.questions.find(
     (item) => item.question_code === "CONFIRM_TARGET",
   );
   const groupQuestion = review.questions.find(
     (item) => item.question_code === "CONFIRM_GROUP",
   );
-  const configurable = controlMode !== "ai_auto";
-  const expert = controlMode === "expert";
+  const configurable = true;
+  const expert = false;
   const selectedModels = Array.isArray(decisions.models?.value)
     ? (decisions.models!.value as string[])
     : [];
   const selectedFeatures = Array.isArray(decisions.features?.value)
     ? (decisions.features!.value as string[])
     : [];
-  const featureMode = selectedFeatures.length ? "manual" : "all";
+  const featureMode = !decisions.features
+    ? "auto"
+    : selectedFeatures.length
+      ? "manual"
+      : "all";
   const excluded = new Set([
     String(decisions.target?.value ?? ""),
     String(decisions.group?.value ?? ""),
@@ -144,13 +155,18 @@ export function ExperimentSettingsPanel(props: Props) {
   const availableModelIds = modelOptions
     .filter((model) => model.available)
     .map((model) => model.model_id);
+  const filteredModels = modelOptions.filter((model) =>
+    `${model.display_name_cn} ${model.model_id}`.toLowerCase().includes(modelQuery.toLowerCase()) &&
+    (modelType === "all" || model.training_cost_level === modelType),
+  );
 
-  const updateResources = (update: Record<string, unknown>) =>
+  const updateResources = (update: Record<string, unknown>) => {
     onDecision(
       "resource_constraints",
       { ...resources, ...update },
       "用户明确设置模型部署约束。",
     );
+  };
   const optionalDecision = (
     field: DecisionField,
     value: string,
@@ -166,12 +182,25 @@ export function ExperimentSettingsPanel(props: Props) {
   return (
     <fieldset className="setup-readonly-fieldset" disabled={readOnly} aria-disabled={readOnly}>
     <div className="setup-v2-stack">
+      <nav className="setup-config-index" aria-label="实验设置目录">
+        {[
+          ["1", "数据定义", "选择目标字段、分组字段和特征范围。"],
+          ["2", "模型与验证", "确认评价指标、验证策略和候选模型。"],
+          ["3", "Agent 目标与预算", "设置优化目标、搜索强度和预算。"],
+          ["4", "高级设置", "查看授权范围、专家调试和资源约束。"],
+        ].map(([index, title, description]) => (
+          <div key={index}>
+            <span>{index}</span>
+            <p><strong>{title}</strong><small>{description}</small></p>
+          </div>
+        ))}
+      </nav>
       <section className="studio-panel semantic-panel">
         <div className="studio-section-heading">
           <div>
-            <span className="studio-kicker">第一层 · 数据定义</span>
-            <h2>确认目标变量与分组语义</h2>
-            <p>业务语义由用户确认，规则引擎不会替代该判断。</p>
+            <span className="studio-kicker">1 · 数据定义</span>
+            <h2>目标、分组与特征</h2>
+            <p>确认实验数据语义；未手动设置的字段由系统推荐。</p>
           </div>
         </div>
         <div className="semantic-grid">
@@ -232,10 +261,24 @@ export function ExperimentSettingsPanel(props: Props) {
               })}
             </fieldset>
           ) : (
-            <div className="semantic-empty">
-              <strong>未检测到疑似分组字段</strong>
-              <p>当前方案默认不启用分组验证。</p>
-            </div>
+            <label className="settings-form-field">
+              分组字段（可选）
+              <select
+                aria-label="可选分组字段"
+                value={decisions.group?.value == null ? NONE : String(decisions.group.value)}
+                onChange={(event) => onDecision(
+                  "group",
+                  event.target.value === NONE ? null : event.target.value,
+                  event.target.value === NONE ? "用户确认不使用分组字段。" : "用户手动选择分组字段，用于分组验证。",
+                )}
+              >
+                <option value={NONE}>不使用分组字段</option>
+                {dataset.column_summaries.filter((column) => column.name !== String(decisions.target?.value ?? "")).map((column) => (
+                  <option key={column.name} value={column.name}>{column.name}</option>
+                ))}
+              </select>
+              <small>系统未检测到疑似分组字段；仍可手动选择，选择后该字段将从特征候选中排除。</small>
+            </label>
           )}
         </div>
       </section>
@@ -243,39 +286,25 @@ export function ExperimentSettingsPanel(props: Props) {
       <section className="studio-panel">
         <div className="studio-section-heading">
           <div>
-            <span className="studio-kicker">第二层 · 实验控制</span>
-            <h2>确定你与 AutoLab 的设置分工</h2>
-          </div>
-        </div>
-        <ControlModeSelector value={controlMode} onChange={onControlMode} />
-      </section>
-
-      <section className="studio-panel">
-        <div className="studio-section-heading">
-          <div>
-            <span className="studio-kicker">第三层 · 核心算法设置</span>
-            <h2>
-              {configurable
-                ? "设置需要锁定的实验参数"
-                : "由规则引擎生成实验方案"}
-            </h2>
-            <p>
-              未指定字段由规则引擎推荐；所有决定都会在详细方案中展示来源和依据。
-            </p>
+            <span className="studio-kicker">2 · 模型与验证</span>
+            <h2 className="settings-section-title">2.1 核心实验参数</h2>
+            <p className="settings-section-description">系统默认推荐合适配置，手动修改的字段会记录为“用户设置”。</p>
           </div>
         </div>
         <div className="studio-field-grid">
-          <label>
+          <label className="settings-form-field">
             实验名称
             <input
               value={experimentName}
               onChange={(event) => onExperimentName(event.target.value)}
             />
+            <small>用于标识本次实验，可在生成方案前修改。</small>
           </label>
           {configurable ? (
             <>
               <OptionSelect
                 label={`评价指标${expert ? " *" : ""}`}
+                description="用于比较候选模型并选择最佳结果。"
                 value={String(decisions.metric?.value ?? NONE)}
                 options={review.configuration_options.metrics}
                 allowAuto={!expert}
@@ -285,6 +314,7 @@ export function ExperimentSettingsPanel(props: Props) {
               />
               <OptionSelect
                 label={`验证策略${expert ? " *" : ""}`}
+                description="决定训练集与验证集的划分方式。"
                 value={String(decisions.validation?.value ?? NONE)}
                 options={review.configuration_options.validations}
                 allowAuto={!expert}
@@ -297,7 +327,8 @@ export function ExperimentSettingsPanel(props: Props) {
                 }
               />
               <OptionSelect
-                label={`搜索预算${expert ? " *" : ""}`}
+                label={`单轮搜索深度${expert ? " *" : ""}`}
+                description="控制每轮模型参数搜索范围；Agent 优化强度控制整个任务的总预算。"
                 value={String(decisions.search_budget?.value ?? NONE)}
                 options={review.configuration_options.search_budgets}
                 allowAuto={!expert}
@@ -313,35 +344,32 @@ export function ExperimentSettingsPanel(props: Props) {
           ) : null}
         </div>
 
-        <fieldset className="model-option-fieldset">
-          <legend>特征范围</legend>
-          <div className="feature-mode-row">
+        <fieldset className="model-option-fieldset compact-selector-fieldset">
+          <legend className="settings-section-title">2.2 特征范围</legend>
+          <p className="settings-section-description">系统默认推荐合适特征，也可以手动选择。</p>
+          <div className="range-mode-control">
             <label>
-              <input
-                type="radio"
-                name="feature-mode"
-                checked={featureMode === "all"}
-                onChange={() =>
-                  onDecision("features", [], "用户确认使用全部可用特征。")
-                }
-              />
-              <span>全部特征</span>
+              选择方式
+              <select
+                aria-label="特征范围选择方式"
+                value={featureMode}
+                onChange={(event) => {
+                  const mode = event.target.value;
+                  if (mode === "auto") onDecision("features", undefined, "恢复系统默认特征范围。");
+                  else if (mode === "all") onDecision("features", [], "用户确认使用全部可用特征。");
+                  else setFeatureValues(availableFeatures.map((item) => item.name));
+                }}
+              >
+                <option value="auto">自动推荐特征</option>
+                <option value="all">使用全部特征</option>
+                <option value="manual">手动选择特征</option>
+              </select>
             </label>
-            <label>
-              <input
-                type="radio"
-                name="feature-mode"
-                checked={featureMode === "manual"}
-                onChange={() =>
-                  setFeatureValues(availableFeatures.map((item) => item.name))
-                }
-              />
-              <span>手动选择</span>
-            </label>
+            <span className="selection-count">{featureMode === "manual" ? `已选择 ${selectedFeatures.length} / ${availableFeatures.length}` : featureMode === "all" ? `全部 ${availableFeatures.length} 个特征` : "系统推荐"}</span>
           </div>
           {featureMode === "manual" ? (
             <>
-              <div className="studio-actions compact">
+              <div className="range-selection-toolbar">
                 <input
                   aria-label="搜索特征"
                   placeholder="搜索特征名称"
@@ -376,9 +404,6 @@ export function ExperimentSettingsPanel(props: Props) {
                 >
                   清空
                 </button>
-                <strong>
-                  已选 {selectedFeatures.length} / {availableFeatures.length}
-                </strong>
               </div>
               <div className="model-option-grid feature-option-grid">
                 {filteredFeatures.map((feature) => (
@@ -411,44 +436,29 @@ export function ExperimentSettingsPanel(props: Props) {
         </fieldset>
 
         {configurable ? (
-          <fieldset className="model-option-fieldset">
-            <legend>模型范围{expert ? " *" : "（可选）"}</legend>
-            <p>模型能力来自后端统一目录，不可用模型会保留并说明原因。</p>
-            <div className="model-selection-toolbar">
-              <button
-                className="text-button"
-                type="button"
-                onClick={() =>
-                  onDecision(
-                    "models",
-                    availableModelIds,
-                    "用户选择全部当前可用模型。",
-                  )
-                }
-              >
-                全部选择
-              </button>
-              <button
-                className="text-button"
-                type="button"
-                onClick={() => onDecision("models", [], "用户暂不选择模型。")}
-              >
-                全部取消
-              </button>
-              <button
-                className="text-button"
-                type="button"
-                onClick={() =>
-                  onDecision("models", undefined, "恢复系统默认模型范围。")
-                }
-              >
-                恢复默认
-              </button>
-              <strong>
-                {decisions.models
-                  ? `已选 ${selectedModels.length} / ${availableModelIds.length}`
-                  : "当前使用系统默认范围"}
-              </strong>
+          <fieldset className="model-option-fieldset compact-selector-fieldset">
+            <legend className="settings-section-title">2.3 模型范围</legend>
+            <p className="settings-section-description">系统默认推荐模型，也可以手动选择候选模型；模型能力仍来自后端统一目录。</p>
+            <div className="range-mode-control">
+              <label>
+                选择方式
+                <select
+                  aria-label="模型范围选择方式"
+                  value={modelMode}
+                  onChange={(event) => {
+                    const mode = event.target.value as "auto" | "all" | "manual";
+                    setModelMode(mode);
+                    if (mode === "auto") onDecision("models", undefined, "恢复系统默认模型范围。");
+                    else if (mode === "all") onDecision("models", availableModelIds, "用户选择全部当前可用模型。");
+                    else if (!selectedModels.length) onDecision("models", availableModelIds, "用户开始手动选择候选模型。");
+                  }}
+                >
+                  <option value="auto">自动推荐模型</option>
+                  <option value="all">使用全部可用模型</option>
+                  <option value="manual">手动选择模型</option>
+                </select>
+              </label>
+              <span className="selection-count">{modelMode === "manual" ? `已选择 ${selectedModels.length} / ${availableModelIds.length}` : modelMode === "all" ? `全部 ${availableModelIds.length} 个可用模型` : "系统推荐"}</span>
             </div>
             {modelError ? (
               <FeedbackState
@@ -458,8 +468,19 @@ export function ExperimentSettingsPanel(props: Props) {
                 description={modelError}
               />
             ) : null}
-            <div className="model-option-grid">
-              {modelOptions.map((model) => (
+            {modelMode === "manual" ? <><div className="range-selection-toolbar">
+              <input aria-label="搜索模型" placeholder="搜索模型名称" value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} />
+              <select aria-label="按训练成本筛选" value={modelType} onChange={(event) => setModelType(event.target.value)}>
+                <option value="all">全部训练成本</option>
+                <option value="low">低训练成本</option>
+                <option value="medium">中训练成本</option>
+                <option value="high">高训练成本</option>
+                <option value="unknown">未知训练成本</option>
+              </select>
+              <button className="text-button" type="button" onClick={() => onDecision("models", availableModelIds, "用户选择全部当前可用模型。")}>全选</button>
+              <button className="text-button" type="button" onClick={() => onDecision("models", [], "用户暂不选择模型。")}>清空</button>
+            </div><div className="model-option-grid compact-option-list">
+              {filteredModels.map((model) => (
                 <label
                   key={model.model_id}
                   className={!model.available ? "unavailable" : ""}
@@ -491,7 +512,7 @@ export function ExperimentSettingsPanel(props: Props) {
                   </span>
                 </label>
               ))}
-            </div>
+            </div></> : null}
           </fieldset>
         ) : null}
       </section>
@@ -499,12 +520,9 @@ export function ExperimentSettingsPanel(props: Props) {
       <section className="studio-panel agent-goal-panel">
         <div className="studio-section-heading">
           <div>
-            <span className="studio-kicker">第四层 · 自动优化目标</span>
-            <h2>设置 Agent 的目标与预算</h2>
-            <p>
-              默认执行多轮自动优化；Baseline
-              达标时立即结束，否则在授权预算内继续尝试。
-            </p>
+            <span className="studio-kicker">3 · Agent 目标与预算</span>
+            <h2>自动优化目标与预算</h2>
+            <p>选择优化目标和搜索强度；达到目标、收敛或预算耗尽时自动停止。</p>
           </div>
           <span className="studio-status-pill">默认主流程</span>
         </div>
@@ -518,62 +536,16 @@ export function ExperimentSettingsPanel(props: Props) {
           <AgentDraftSettings
             value={agentDraft}
             onChange={onAgentDraft}
-            metric={String(
-              decisions.metric?.value ??
-                review.configuration_options.metrics[0]?.value ??
-                (review.dataset_facts.task_type === "regression"
-                  ? "rmse"
-                  : "macro_f1"),
-            )}
+            metric={decisions.metric ? String(decisions.metric.value) : null}
           />
         ) : (
           <div className="studio-alert warning">
             当前选择单次验证：只运行一次，不进行 Agent 自动优化。
           </div>
         )}
-        <details className="single-run-entry">
-          <summary>专家 / 调试：执行方式</summary>
-          <div className="execution-mode-grid">
-            <label
-              className={
-                executionMode === "agent_optimization" ? "selected" : ""
-              }
-            >
-              <input
-                type="radio"
-                name="execution-mode"
-                checked={executionMode === "agent_optimization"}
-                onChange={() => onExecutionMode("agent_optimization")}
-              />
-              <span>
-                <strong>自动优化任务（推荐）</strong>
-                <small>自动建立 Baseline，并按目标与预算继续优化。</small>
-              </span>
-            </label>
-            <label className={executionMode === "single_run" ? "selected" : ""}>
-              <input
-                type="radio"
-                name="execution-mode"
-                checked={executionMode === "single_run"}
-                onChange={() => onExecutionMode("single_run")}
-              />
-              <span>
-                <strong>仅运行一次</strong>
-                <small>不会进行 Agent 自动优化，适合快速验证当前方案。</small>
-              </span>
-            </label>
-          </div>
-        </details>
-      </section>
-
-      <details className="studio-panel setup-advanced-panel">
-        <summary>
-          <strong>高级设置</strong>
-          <span>设备部署约束</span>
-        </summary>
-        <fieldset className="model-option-fieldset">
-          <legend>设备部署约束</legend>
-          <p>仅关注医疗设备部署所需的 Flash 与 RAM，单位均为 KB。</p>
+        <fieldset className="model-option-fieldset agent-resource-section">
+          <legend className="settings-section-title">3.3 部署资源约束</legend>
+          <p className="settings-section-description">Flash 限制始终是硬约束；启用后超限模型不会进入最终排名，不依赖优化目标。</p>
           <div className="resource-constraint-grid">
             <ResourceLimit
               label="Flash：模型存储大小上限"
@@ -592,24 +564,48 @@ export function ExperimentSettingsPanel(props: Props) {
               }
               onValue={(value) => updateResources({ flash_limit_kb: value })}
             />
-            <div className="resource-limit-control">
-              <label>
-                <span>
-                  <strong>RAM：模型运行占用上限</strong>
-                  <small>
-                    当前版本无法准确测量目标医疗设备的运行
-                    RAM，因此不作为已实现硬约束。
-                  </small>
-                </span>
-                <input type="checkbox" disabled checked={false} />
-              </label>
-              <small className="constraint-warning">
-                P1.6 暂不支持启用 RAM 限制，也不会用 DataFrame
-                或训练进程内存替代。
-              </small>
+            <div className="resource-limit-card unavailable">
+              <div className="resource-limit-heading">
+                <strong>RAM：模型运行占用上限</strong>
+                <span className="resource-status-label">暂不支持</span>
+              </div>
+              <p>当前版本无法准确测量目标设备运行 RAM，因此暂不作为实现约束。</p>
+              <div className="resource-disabled-state">未启用</div>
+              <small>当前暂不支持 RAM 实测，因此不会作为训练或部署过滤条件。</small>
             </div>
           </div>
         </fieldset>
+      </section>
+
+      <details className="studio-panel setup-advanced-panel" open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}>
+        <summary>
+          <span className="advanced-summary-copy">
+            <strong className="settings-section-title">4 · 高级设置</strong>
+            <span className="settings-section-description">授权范围、专家调试与其他高级选项</span>
+          </span>
+          <span className="advanced-summary-chevron" aria-hidden="true" />
+        </summary>
+        <AgentPermissionSettings value={agentDraft} onChange={onAgentDraft} />
+        <section className="advanced-compact-section single-run-entry">
+          <h3>专家 / 调试：执行方式</h3>
+          <p>默认使用自动优化任务；仅在需要验证当前方案时选择单次运行。</p>
+          <div className="execution-mode-grid compact-radio-grid" role="radiogroup" aria-label="专家调试执行方式">
+            <label className={executionMode === "agent_optimization" ? "selected" : ""}>
+              <input className="compact-card-radio" type="radio" name="execution-mode" checked={executionMode === "agent_optimization"} onChange={() => onExecutionMode("agent_optimization")} />
+              <span className="compact-check-indicator" aria-hidden="true">{executionMode === "agent_optimization" ? "✓" : ""}</span>
+              <span><strong>自动优化任务（推荐）</strong><small>自动建立 Baseline，并按目标与预算继续优化。</small></span>
+            </label>
+            <label className={executionMode === "single_run" ? "selected" : ""}>
+              <input className="compact-card-radio" type="radio" name="execution-mode" checked={executionMode === "single_run"} onChange={() => onExecutionMode("single_run")} />
+              <span className="compact-check-indicator" aria-hidden="true">{executionMode === "single_run" ? "✓" : ""}</span>
+              <span><strong>仅运行一次</strong><small>不会进行 Agent 自动优化，适合快速验证当前方案。</small></span>
+            </label>
+          </div>
+        </section>
+        <section className="advanced-compact-section advanced-rule-note">
+          <h3>自动优化停止规则</h3>
+          <p>自动优化会在达到目标、预算耗尽、时间到达上限、连续无明显提升或无合法动作时停止。系统不会自动修改目标字段、分组字段、评价指标、验证策略或其他已锁定字段。</p>
+        </section>
       </details>
       {error ? (
         <FeedbackState
@@ -649,23 +645,25 @@ function ResourceLimit({
   onValue: (valueKb: number) => void;
 }) {
   return (
-    <div className="resource-limit-control">
-      <label>
-        <span>
-          <strong>{label}</strong>
-          <small>{description}</small>
-        </span>
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(event) => onEnabled(event.target.checked)}
-        />
-      </label>
+    <div className={`resource-limit-card${enabled ? " enabled" : ""}`}>
+      <div className="resource-limit-heading">
+        <strong>{label}</strong>
+        <label className="resource-enable-toggle">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => onEnabled(event.target.checked)}
+          />
+          <span>{enabled ? "已启用" : "启用"}</span>
+        </label>
+      </div>
+      <p>{description}</p>
       {enabled ? (
-        <label>
-          上限
+        <div className="resource-limit-value">
+          <label htmlFor="flash-limit-kb">上限</label>
           <div className="resource-input-with-unit">
             <input
+              id="flash-limit-kb"
               aria-label="模型文件大小上限（KB）"
               type="number"
               min="1"
@@ -677,7 +675,7 @@ function ResourceLimit({
             />
             <span>KB</span>
           </div>
-          <small>
+          <small className="resource-conversion">
             约 {(valueKb / 1024).toFixed(valueKb < 1024 ? 2 : 1)} MB
           </small>
           {valueKb < 64 ? (
@@ -685,8 +683,10 @@ function ResourceLimit({
               低于 64 KB 很可能排除全部模型，请确认这是设备端的真实限制。
             </small>
           ) : null}
-        </label>
-      ) : null}
+        </div>
+      ) : (
+        <div className="resource-disabled-state">未启用模型大小过滤</div>
+      )}
     </div>
   );
 }
@@ -699,6 +699,10 @@ const mutableOptions = [
   ["model_complexity", "模型复杂度（当前仅授权，尚无自动动作）"],
 ] as const;
 
+function metricDirection(metric: string): string {
+  return ["rmse", "mae", "mse", "log_loss"].includes(metric.toLowerCase()) ? "越小越好" : "越大越好";
+}
+
 function AgentDraftSettings({
   value,
   onChange,
@@ -706,7 +710,7 @@ function AgentDraftSettings({
 }: {
   value: AgentOptimizationDraft;
   onChange: (value: AgentOptimizationDraft) => void;
-  metric: string;
+  metric: string | null;
 }) {
   const update = (patch: Partial<AgentOptimizationDraft>) =>
     onChange({ ...value, ...patch });
@@ -717,13 +721,7 @@ function AgentDraftSettings({
         template === "stability" || template === "deployment"
           ? true
           : value.considerStability,
-      considerModelSize:
-        template === "deployment"
-          ? true
-          : template === "performance"
-            ? false
-            : value.considerModelSize,
-      authorizationConfirmed: false,
+      authorizationConfirmed: true,
     });
   const selectStrength = (strength: AgentOptimizationDraft["strength"]) =>
     update({
@@ -733,7 +731,7 @@ function AgentDraftSettings({
         : strength === "standard"
           ? { maxRounds: 3, maxTotalTrials: 100 }
           : {}),
-      authorizationConfirmed: false,
+      authorizationConfirmed: true,
     });
   const roundError =
     !Number.isInteger(value.maxRounds) ||
@@ -748,24 +746,34 @@ function AgentDraftSettings({
   return (
     <div className="agent-draft-settings">
       <fieldset className="optimization-template-fieldset">
-        <legend>优化目标模板</legend>
-        <div className="optimization-template-grid">
+        <legend className="settings-section-title">3.1 优化目标</legend>
+        <div
+          className="optimization-template-grid"
+          role="radiogroup"
+          aria-label="优化目标"
+        >
           {(
             [
               ["performance", "性能优先", "优先提升主指标"],
               ["stability", "稳定性优先", "限制 Fold 波动恶化"],
               ["minority", "少数类优先", "防止少数类与最差类别 Recall 明显恶化"],
-              ["deployment", "部署优先", "同时考虑模型大小约束"],
-              ["custom", "自定义", "自行组合目标与预算"],
+              ["deployment", "部署优先", "先满足 Flash 等硬约束，再偏好更小、更稳的可行模型"],
             ] as const
           ).map(([id, label, description]) => (
             <label className={value.template === id ? "selected" : ""} key={id}>
               <input
+                className="optimization-target-radio"
                 type="radio"
                 name="optimization-template"
                 checked={value.template === id}
                 onChange={() => selectTemplate(id)}
               />
+              <span
+                className="optimization-target-indicator"
+                aria-hidden="true"
+              >
+                {value.template === id ? "✓" : ""}
+              </span>
               <span>
                 <strong>{label}</strong>
                 <small>{description}</small>
@@ -774,14 +782,17 @@ function AgentDraftSettings({
           ))}
         </div>
       </fieldset>
+      <div className="agent-budget-heading">
+        <div><strong className="settings-section-title">3.2 优化强度</strong><small className="settings-section-description">优化强度会影响搜索范围和运行时间；自定义模式下可以调整 Round、Trial 和运行时间。</small></div>
+      </div>
+      <div className="metric-source-strip" role="note" aria-label="评价指标来源">
+        <span>评价指标 · 来自 2.1</span>
+        <strong>{metric ? metricLabel(metric) : "系统推荐（将在详细方案中锁定）"}</strong>
+        <small>{metric ? `优化方向：${metricDirection(metric)}` : "生成详细方案后显示真实指标和优化方向。"}</small>
+      </div>
       <div className="studio-field-grid agent-draft-fields">
         <label>
-          优化指标
-          <input value={metric} disabled />
-          <small>来源：实验设计，Session 内保持锁定。</small>
-        </label>
-        <label>
-          主指标目标值（可选）
+          停止目标值（可选）
           <input
             type="number"
             step="0.001"
@@ -790,7 +801,7 @@ function AgentDraftSettings({
               update({
                 targetValue:
                   event.target.value === "" ? null : Number(event.target.value),
-                authorizationConfirmed: false,
+                authorizationConfirmed: true,
               })
             }
           />
@@ -808,9 +819,17 @@ function AgentDraftSettings({
           >
             <option value="quick">快速 · 2 轮 / 30 Trial</option>
             <option value="standard">标准 · 3 轮 / 100 Trial</option>
-            <option value="advanced">高级自定义</option>
+            <option value="advanced">自定义</option>
           </select>
+          <small>快速与标准使用系统预算；自定义时可调整 Round、Trial 和运行时间。</small>
         </label>
+      </div>
+      {value.strength !== "advanced" ? (
+        <div className="agent-budget-summary" role="status">
+          <strong>{value.strength === "quick" ? "快速预算" : "标准预算"}</strong>
+          <span>{value.maxRounds} Round · {value.maxTotalTrials} Trial · 最长 {value.maxRuntimeMinutes} 分钟</span>
+        </div>
+      ) : <div className="studio-field-grid agent-fixed-budget-grid agent-custom-budget-grid">
         <label>
           最大优化轮次
           <input
@@ -823,7 +842,7 @@ function AgentDraftSettings({
               update({
                 maxRounds: Number(event.target.value),
                 strength: "advanced",
-                authorizationConfirmed: false,
+                authorizationConfirmed: true,
               })
             }
           />
@@ -831,29 +850,27 @@ function AgentDraftSettings({
             {roundError ? "请输入 1–3 的整数。" : "包含第 1 轮 Baseline"}
           </small>
         </label>
-        {value.strength === "advanced" ? (
-          <label>
-            最大 Trial
-            <input
-              type="number"
-              min="1"
-              max="100"
-              value={value.maxTotalTrials}
-              aria-invalid={trialError}
-              onChange={(event) =>
-                update({
-                  maxTotalTrials: Number(event.target.value),
-                  authorizationConfirmed: false,
-                })
-              }
-            />
-            <small className={trialError ? "field-error" : ""}>
-              {trialError
-                ? "请输入 1–100 的整数。"
-                : "整个 Session 的总搜索规模上限"}
-            </small>
-          </label>
-        ) : null}
+        <label>
+          最大 Trial
+          <input
+            type="number"
+            min="1"
+            max="100"
+            value={value.maxTotalTrials}
+            aria-invalid={trialError}
+            onChange={(event) =>
+              update({
+                maxTotalTrials: Number(event.target.value),
+                authorizationConfirmed: true,
+              })
+            }
+          />
+          <small className={trialError ? "field-error" : ""}>
+            {trialError
+              ? "请输入 1–100 的整数。"
+              : "整个 Session 的总搜索规模上限"}
+          </small>
+        </label>
         <label>
           最长运行时间（分钟）
           <input
@@ -864,7 +881,7 @@ function AgentDraftSettings({
             onChange={(event) =>
               update({
                 maxRuntimeMinutes: Number(event.target.value),
-                authorizationConfirmed: false,
+                authorizationConfirmed: true,
               })
             }
           />
@@ -874,83 +891,83 @@ function AgentDraftSettings({
               : "当前轮完成后停止，不再启动下一轮"}
           </small>
         </label>
+      </div>}
+    </div>
+  );
+}
+
+function AgentPermissionSettings({
+  value,
+  onChange,
+}: {
+  value: AgentOptimizationDraft;
+  onChange: (value: AgentOptimizationDraft) => void;
+}) {
+  const update = (patch: Partial<AgentOptimizationDraft>) =>
+    onChange({ ...value, ...patch });
+  const invalidBudget =
+    !Number.isInteger(value.maxRounds) ||
+    value.maxRounds < 1 ||
+    value.maxRounds > 3 ||
+    !Number.isInteger(value.maxTotalTrials) ||
+    value.maxTotalTrials < 1 ||
+    value.maxTotalTrials > 100 ||
+    !Number.isFinite(value.maxRuntimeMinutes) ||
+    value.maxRuntimeMinutes < 1;
+
+  return (
+    <section className="advanced-compact-section agent-permission-details">
+      <h3>Agent 授权范围</h3>
+      <p>默认采用当前安全白名单；修改后仍受 Policy Gate 和锁定字段边界约束。</p>
+      <div className="permission-scope-grid">
+        <fieldset className="permission-draft">
+          <legend>Agent 允许调整</legend>
+          {mutableOptions.map(([field, label]) => (
+            <label key={field}>
+              <input
+                type="checkbox"
+                checked={value.mutableFields.includes(field)}
+                onChange={() =>
+                  update({
+                    mutableFields: value.mutableFields.includes(field)
+                      ? value.mutableFields.filter((item) => item !== field)
+                      : [...value.mutableFields, field],
+                    authorizationConfirmed: true,
+                  })
+                }
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        <fieldset className="permission-draft locked">
+          <legend>Agent 绝不修改</legend>
+          {["数据集", "目标变量", "分组字段", "特征语义", "评价指标", "验证策略"].map(
+            (label) => <span key={label}>{label}</span>,
+          )}
+        </fieldset>
       </div>
-      <div className="optimization-guardrails">
+      <div className="compact-constraint-row">
+        <strong>附加优化约束</strong>
         <label>
           <input
             type="checkbox"
             checked={value.considerStability}
-            onChange={(e) =>
+            onChange={(event) =>
               update({
-                considerStability: e.target.checked,
-                authorizationConfirmed: false,
+                considerStability: event.target.checked,
+                authorizationConfirmed: true,
               })
             }
           />
-          <span>
-            <strong>考虑稳定性</strong>
-            <small>CV 波动明显恶化时不无条件晋升。</small>
-          </span>
+          考虑 Fold 稳定性
         </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={value.considerModelSize}
-            onChange={(e) =>
-              update({
-                considerModelSize: e.target.checked,
-                authorizationConfirmed: false,
-              })
-            }
-          />
-          <span>
-            <strong>考虑模型大小约束</strong>
-            <small>Flash 硬约束不满足时不得晋升。</small>
-          </span>
-        </label>
+        <small>Flash 限制由 3.3 设置；启用后自动作为硬约束，无需重复授权。</small>
       </div>
-      <details className="agent-permission-details">
-        <summary>Agent 授权范围（高级）</summary>
-        <div className="permission-scope-grid">
-          <fieldset className="permission-draft">
-            <legend>Agent 允许调整</legend>
-            {mutableOptions.map(([field, label]) => (
-              <label key={field}>
-                <input
-                  type="checkbox"
-                  checked={value.mutableFields.includes(field)}
-                  onChange={() =>
-                    update({
-                      mutableFields: value.mutableFields.includes(field)
-                        ? value.mutableFields.filter((item) => item !== field)
-                        : [...value.mutableFields, field],
-                      authorizationConfirmed: false,
-                    })
-                  }
-                />
-                {label}
-              </label>
-            ))}
-          </fieldset>
-          <fieldset className="permission-draft locked">
-            <legend>Agent 绝不修改</legend>
-            {[
-              "数据集",
-              "目标变量",
-              "分组字段",
-              "特征语义",
-              "评价指标",
-              "验证策略",
-            ].map((label) => (
-              <span key={label}>{label}</span>
-            ))}
-          </fieldset>
-        </div>
-      </details>
-      <label className="authorization-check">
+      <label className="compact-authorization-check" id="agent-authorization-confirmation">
         <input
           type="checkbox"
-          disabled={roundError || trialError || runtimeError}
+          disabled={invalidBudget}
           checked={value.authorizationConfirmed}
           onChange={(event) =>
             update({ authorizationConfirmed: event.target.checked })
@@ -958,31 +975,30 @@ function AgentDraftSettings({
         />
         <span>
           <strong>确认自动优化目标与授权范围</strong>
-          <small>
-            最多 {value.maxRounds} 轮、{value.maxTotalTrials}{" "}
-            Trial；不会自动增加预算或修改锁定字段。
-          </small>
+          <small>系统默认确认当前目标、预算和权限边界；你仍可手动取消。真正启动仍在“详细方案”页完成。</small>
         </span>
       </label>
-    </div>
+    </section>
   );
 }
 
 function OptionSelect({
   label,
+  description,
   value,
   options,
   allowAuto,
   onChange,
 }: {
   label: string;
+  description?: string;
   value: string;
   options: AIReview["configuration_options"]["metrics"];
   allowAuto: boolean;
   onChange: (value: string) => void;
 }) {
   return (
-    <label>
+    <label className="settings-form-field">
       {label}
       <select value={value} onChange={(event) => onChange(event.target.value)}>
         <option value={NONE}>{allowAuto ? "采用推荐方案" : "请选择"}</option>
@@ -992,6 +1008,7 @@ function OptionSelect({
           </option>
         ))}
       </select>
+      {description ? <small>{description}</small> : null}
     </label>
   );
 }

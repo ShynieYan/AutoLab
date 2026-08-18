@@ -6,9 +6,10 @@ const workspace = fs.readFileSync(new URL("../src/components/run/AgentRunWorkspa
 const settings = fs.readFileSync(new URL("../src/components/setup/ExperimentSettingsPanel.tsx", import.meta.url), "utf8");
 const payload = fs.readFileSync(new URL("../src/components/agent/agentSetupDraft.ts", import.meta.url), "utf8");
 
-test("普通用户可以选择五种中文优化目标模板", () => {
-  for (const label of ["性能优先", "稳定性优先", "少数类优先", "部署优先", "自定义"])
+test("普通用户默认只显示四种明确的优化目标模板", () => {
+  for (const label of ["性能优先", "稳定性优先", "少数类优先", "部署优先"])
     assert.ok(settings.includes(label), `missing goal template: ${label}`);
+  assert.doesNotMatch(settings, /\["custom", "自定义",/);
   assert.ok(payload.includes("optimization_template: draft.template"));
 });
 

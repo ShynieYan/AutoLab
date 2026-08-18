@@ -6,18 +6,21 @@ import {
   createDeploymentValidation, createModelExport,
   createAlgorithmReport, createDeploymentCodePreview,
   getRunAlgorithmReports, getDeploymentCodePreviews,
-  getDeploymentValidation, getExperimentHistoryDetail, getModelPackageManifest,
+  getDeploymentValidation, getExperimentDesignSnapshot, getExperimentHistoryDetail, getModelPackageManifest,
   getReproducibilityManifest, getRunLineage, getRunModelExports, getRunStatus,
   getRunSummary
 } from "../api/client";
 import type {
   AlgorithmReportManifest, DeploymentCodePreview, DeploymentValidationArtifact, ExperimentHistoryDetail, ExperimentIntelligenceReport, ExperimentSummaryResponse,
-  LineageGraph, ModelExportRecord, ModelPackageManifest, ReproducibilityManifest, ExperimentSuggestion
+  LineageGraph, ModelExportRecord, ModelPackageManifest, ReproducibilityManifest, ExperimentSuggestion, ExperimentDesignSnapshot
 } from "../types/p0";
+import { HistoricalExperimentSnapshot } from "../components/history/HistoricalExperimentSnapshot";
+import { StepPills } from "../components/StepPills";
 
-export type ExperimentDetailTab = "overview" | "results" | "reports" | "advisor" | "reproducibility" | "lineage" | "model-package" | "deployment" | "intelligence" | "audit";
+export type ExperimentDetailTab = "design" | "plan" | "overview" | "results" | "reports" | "advisor" | "reproducibility" | "lineage" | "model-package" | "deployment" | "intelligence" | "audit";
 
 const tabs: Array<{ id: ExperimentDetailTab; label: string }> = [
+  { id: "design", label: "实验设计" }, { id: "plan", label: "详细方案" },
   { id: "reports", label: "实验报告" },
   { id: "overview", label: "实验概览" }, { id: "results", label: "实验结果" },
   { id: "reproducibility", label: "记录完整度" }, { id: "lineage", label: "Lineage 追溯" },
@@ -49,6 +52,8 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
   const [reports, setReports] = useState<AlgorithmReportManifest[]>([]);
   const [codePreview, setCodePreview] = useState<DeploymentCodePreview | null>(null);
   const [codePreviews, setCodePreviews] = useState<DeploymentCodePreview[]>([]);
+  const [designSnapshot, setDesignSnapshot] = useState<ExperimentDesignSnapshot | null>(null);
+  const [designSnapshotLoading, setDesignSnapshotLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -66,7 +71,7 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
   useEffect(() => {
     let active = true;
     setLoading(true); setDetail(null); setSummary(null); setManifest(null); setLineage(null);
-    setExports([]); setPackageManifest(null); setDeployment(null); setReport(null); setReports([]); setCodePreview(null); setCodePreviews([]); setErrors({});
+    setExports([]); setPackageManifest(null); setDeployment(null); setReport(null); setReports([]); setCodePreview(null); setCodePreviews([]); setDesignSnapshot(null); setDesignSnapshotLoading(true); setErrors({});
     getExperimentHistoryDetail(runId).then((value) => { if (active) setDetail(value); }).catch((reason) => active && errorFor("base", reason, "实验详情加载失败"))
       .finally(() => active && setLoading(false));
     getRunSummary(runId).then((value) => { if (active) setSummary(value); }).catch((reason) => active && errorFor("results", reason, "实验结果不可用"));
@@ -81,6 +86,7 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
       }
     }).catch((reason) => active && errorFor("exports", reason, "模型交付包列表加载失败"));
     getRunAlgorithmReports(runId).then((items) => { if (active) { setReports(items); setReport(items[0] ?? null); } }).catch((reason) => active && errorFor("reports", reason, "报告历史加载失败"));
+    getExperimentDesignSnapshot(runId).then((value) => { if (active) setDesignSnapshot(value); }).catch((reason) => active && errorFor("design-snapshot", reason, "历史实验设计加载失败")).finally(() => { if (active) setDesignSnapshotLoading(false); });
     return () => { active = false; };
   }, [runId]);
 
@@ -106,10 +112,19 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
   async function generateReport(format: "html" | "markdown" | "json", includeLlmDraft: boolean) { setBusy("report"); clearError("report"); try { const value=await createAlgorithmReport(runId, format, includeLlmDraft); setReport(value); setReports((current)=>[value,...current.filter((item)=>item.report_id!==value.report_id)]); } catch (reason) { errorFor("report", reason, "报告生成失败"); } finally { setBusy(null); } }
   async function generateCodePreview(target: "python" | "c-interface" | "both") { if (!exports[0]) return; setBusy("code-preview"); clearError("code-preview"); try { const value=await createDeploymentCodePreview(exports[0].export_id, target); setCodePreview(value); setCodePreviews((current)=>[value,...current.filter((item)=>item.preview_id!==value.preview_id)]); } catch (reason) { errorFor("code-preview", reason, "部署代码 Preview 生成失败，可重试"); } finally { setBusy(null); } }
 
-  if (loading) return <div className="studio-page"><DetailSkeleton /></div>;
-  if (!detail) return <div className="studio-page"><ErrorPanel message={errors.base ?? "实验不存在"} onRetry={() => location.reload()} /></div>;
+  if (loading) return <div className="studio-page core-console-page"><DetailSkeleton /></div>;
+  if (!detail) return <div className="studio-page core-console-page"><ErrorPanel message={errors.base ?? "实验不存在"} onRetry={() => location.reload()} /></div>;
+  if (tab === "design" || tab === "plan") return <section className={`studio-page ${tab === "plan" ? "plan-studio-page" : "setup-v2-page"} historical-workflow-page`}>
+    <StepPills current={tab === "design" ? "feature" : "plan"} navigate={navigate} historicalRunId={runId} />
+    <header className="studio-page-header plan-page-header">
+      <span className="studio-kicker">{tab === "design" ? "实验设计" : "详细方案"}</span>
+      <h1>{tab === "design" ? "查看实验设计" : "检查实验方案"}</h1>
+      <p>以下内容来自本次运行保存的方案，只读展示，不会修改或重新启动实验。</p>
+    </header>
+    {designSnapshotLoading ? <DetailSkeleton /> : designSnapshot ? <HistoricalExperimentSnapshot snapshot={designSnapshot} mode={tab} /> : <ErrorPanel message={errors["design-snapshot"] ?? "历史实验设计证据尚未加载。"} />}
+  </section>;
 
-  return <div className="studio-page experiment-detail-page">
+  return <div className="studio-page experiment-detail-page core-console-page">
     <nav className="experiment-breadcrumb" aria-label="面包屑"><button onClick={() => navigate("history")}>实验中心</button><span>/</span><span>{experiment?.experiment_name}</span><span>/</span><strong>{tabs.find((item) => item.id === tab)?.label}</strong></nav>
     <header className="studio-page-header experiment-detail-header"><div><span className="studio-kicker">统一实验详情</span><h1>{experiment?.experiment_name}</h1><p><code>{runId}</code> · {statusLabel(experiment?.status)}</p></div><div className="detail-header-actions"><button className="secondary-button" onClick={() => selectTab("audit")}>查看运行记录</button>{exportRule.available ? <button className="primary-button" onClick={() => selectTab("model-package")}>模型交付</button> : null}</div></header>
     <div className="experiment-detail-tabs" role="tablist" aria-label="实验资产">

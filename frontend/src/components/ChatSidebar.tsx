@@ -80,7 +80,7 @@ export function ChatSidebar({ currentPage, navigate, openExperiment }: Props) {
   return (
     <aside className="chat-sidebar">
       <div className="sidebar-fixed-top">
-        <button className="sidebar-brand brand-button" onClick={startNew}>
+        <button className="sidebar-brand brand-button" onClick={() => navigate("home")} aria-label="返回 AutoLab 首页">
           <span className="sidebar-logo-mark">A</span>
           <strong>AutoML Lab</strong>
         </button>

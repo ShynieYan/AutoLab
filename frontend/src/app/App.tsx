@@ -30,9 +30,10 @@ function readDetailLocation(): { runId: string; tab: ExperimentDetailTab } | nul
 
 function currentRoute() {
   const result = parseResultHash(globalThis.location?.hash ?? "");
-  if (result) return { page: "results" as const, result, detail: null };
+  if (result) return { page: "results" as const, result, detail: null, run: null };
   const detail = readDetailLocation();
-  if (detail) return { page: "experiment-detail" as const, result: null, detail };
+  if (detail?.tab === "audit") return { page: "run" as const, result: null, detail: null, run: { runId: detail.runId } };
+  if (detail) return { page: "experiment-detail" as const, result: null, detail, run: null };
   return null;
 }
 
@@ -41,6 +42,7 @@ export function App() {
   const [page, setPage] = useState<PageKey>(() => restored?.page ?? (workflowStore.getSnapshot().setupSession?.runId ? "run" : "home"));
   const [detailLocation, setDetailLocation] = useState(restored?.detail ?? null);
   const [resultLocation, setResultLocation] = useState<ResultLocation | null>(restored?.result ?? null);
+  const [runLocation, setRunLocation] = useState(restored?.run ?? null);
   const [resultRestoring, setResultRestoring] = useState(Boolean(restored?.result));
   const [resultRestoreError, setResultRestoreError] = useState<string | null>(null);
 
@@ -50,12 +52,20 @@ export function App() {
       if (route?.page === "results") {
         setResultLocation(route.result);
         setDetailLocation(null);
+        setRunLocation(null);
         setPage("results");
+      } else if (route?.page === "run") {
+        setRunLocation(route.run);
+        setResultLocation(null);
+        setDetailLocation(null);
+        setPage("run");
       } else if (route?.page === "experiment-detail") {
         setDetailLocation(route.detail);
         setResultLocation(null);
+        setRunLocation(null);
         setPage("experiment-detail");
-      } else if (page === "experiment-detail" || page === "results") {
+      } else if (page === "experiment-detail" || page === "results" || (page === "run" && runLocation)) {
+        setRunLocation(null);
         setPage("history");
       }
     };
@@ -65,7 +75,7 @@ export function App() {
       globalThis.removeEventListener("hashchange", restoreLocation);
       globalThis.removeEventListener("popstate", restoreLocation);
     };
-  }, [page]);
+  }, [page, runLocation]);
 
   useEffect(() => {
     if (page !== "results" || !resultLocation?.runId) return;
@@ -107,9 +117,19 @@ export function App() {
     const next = { runId, tab };
     setResultLocation(next);
     setDetailLocation(null);
+    setRunLocation(null);
     setResultRestoreError(null);
     setPage("results");
     history[mode === "push" ? "pushState" : "replaceState"](next, "", resultUrl(runId, tab));
+  }
+
+  function openRunLocation(runId: string, mode: "push" | "replace" = "push") {
+    const next = { runId };
+    setRunLocation(next);
+    setResultLocation(null);
+    setDetailLocation(null);
+    setPage("run");
+    history[mode === "push" ? "pushState" : "replaceState"](next, "", `#/experiments/${encodeURIComponent(runId)}/audit`);
   }
 
   function navigate(next: PageKey) {
@@ -133,7 +153,11 @@ export function App() {
       workflowStore.setSummary(null);
       workflowStore.setRunStatus(runStatus);
       if (runStatus.status === "running" || runStatus.status === "queued") {
-        navigate("run");
+        openRunLocation(runId);
+        return;
+      }
+      if (tab === "audit" || runStatus.status === "failed") {
+        openRunLocation(runId);
         return;
       }
       if (runStatus.status === "completed") {
@@ -143,7 +167,7 @@ export function App() {
           // ExperimentResultPage will retry and safely fall back to the base result endpoint.
         }
       }
-      openResultLocation(runId, tab === "audit" || runStatus.status === "failed" ? "运行记录与审计" : "实验结论");
+      openResultLocation(runId, "实验结论");
     } catch {
       const next = { runId, tab };
       setDetailLocation(next);
@@ -175,7 +199,7 @@ export function App() {
       case "plan":
         return <AgentPlanPage navigate={navigate} />;
       case "run":
-        return <ExperimentRunPage navigate={navigate} />;
+        return <ExperimentRunPage navigate={navigate} historicalRunId={runLocation?.runId ?? null} />;
       case "results":
         return <ExperimentResultPage navigate={navigate} initialTab={resultLocation?.tab} restoring={resultRestoring} restoreError={resultRestoreError} onTabChange={changeResultTab} />;
       case "history":
@@ -188,7 +212,7 @@ export function App() {
       default:
         return <HomePage navigate={navigate} />;
     }
-  }, [page, detailLocation, resultLocation, resultRestoring, resultRestoreError]);
+  }, [page, detailLocation, resultLocation, runLocation, resultRestoring, resultRestoreError]);
 
   return (
     <AppShell currentPage={page} navigate={navigate} openExperiment={openExperiment}>

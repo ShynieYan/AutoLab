@@ -29,7 +29,7 @@ export function deserializeSetupSession(value: string): SetupSession | null {
         considerModelSize: false,
         considerStability: true,
         mutableFields: ["models", "search_space", "trial_allocation", "model_complexity"],
-        authorizationConfirmed: false,
+        authorizationConfirmed: true,
         ...(parsed.agentOptimizationDraft as Partial<AgentOptimizationDraft> | undefined)
       }
     };

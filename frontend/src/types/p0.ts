@@ -501,6 +501,21 @@ export type ExperimentHistoryDetail = {
   experiment: ExperimentHistoryItem;
   timeline: ExperimentTimelineItem[];
 };
+export type ExperimentDesignSnapshot = {
+  schema_version: "1.0";
+  run_id: string;
+  available: boolean;
+  read_only: true;
+  status: string;
+  plan_id: string | null;
+  plan_revision: number | null;
+  execution_mode: "single_run" | "agent_optimization" | null;
+  confirmed_plan: import("./setupV2").ConfirmedSetupPlan | null;
+  experiment_plan: ExperimentPlan | null;
+  agent_session: AgentSession | null;
+  agent_match: "exact_run" | "plan_fallback" | "none";
+  limitations: string[];
+};
 export type ExperimentComparisonValue = {
   field: string;
   label: string;
@@ -658,6 +673,14 @@ export type AgentSession = {
       group: string | null;
     };
     objectives: AgentGoalObjective[];
+    constraints?: Array<{
+      constraint_id: string;
+      type: "data" | "method" | "resource" | "risk";
+      field: string;
+      operator: string;
+      value: unknown;
+      hard: boolean;
+    }>;
     minimum_primary_delta: number;
   };
   authorization: {

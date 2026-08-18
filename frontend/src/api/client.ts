@@ -9,7 +9,7 @@ import type {
   EvaluationArtifactResponse,
   FullDatasetPreview
 } from "../types/p0";
-import type { ExperimentComparisonResponse, ExperimentHistoryDetail, ExperimentHistoryResponse, OptimizationInsight } from "../types/p0";
+import type { ExperimentComparisonResponse, ExperimentDesignSnapshot, ExperimentHistoryDetail, ExperimentHistoryResponse, OptimizationInsight } from "../types/p0";
 import type { AgentDryRunResponse, AgentSession, AgentSessionDetail } from "../types/p0";
 import type { WorkspaceCleanupPlan, WorkspaceCleanupResult, WorkspaceInventory } from "../types/p0";
 import type { AIReview, ConfirmedSetupPlan, ModelCapability, PlanPreviewV2, PlanPreviewV2Request, PlanStateResponse } from "../types/setupV2";
@@ -292,6 +292,10 @@ export async function getExperimentNavigationSummary(): Promise<import("../types
 
 export async function getExperimentHistoryDetail(runId: string): Promise<ExperimentHistoryDetail> {
   return parseJson<ExperimentHistoryDetail>(await fetch(`/api/experiments/${encodeURIComponent(runId)}`));
+}
+
+export async function getExperimentDesignSnapshot(runId: string): Promise<ExperimentDesignSnapshot> {
+  return parseJson<ExperimentDesignSnapshot>(await fetch(`/api/experiments/${encodeURIComponent(runId)}/design-snapshot`));
 }
 
 export async function compareExperiments(runA: string, runB: string): Promise<ExperimentComparisonResponse> {

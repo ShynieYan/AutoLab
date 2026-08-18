@@ -1,3 +1,4 @@
+import type { ExperimentRunStatus } from "../../types/p0";
 import type { SetupExecutionStatus } from "../../types/setupV2";
 
 export type ConfirmedPlanNextAction = "start" | "view_run" | "view_results";
@@ -18,6 +19,18 @@ export function launchButtonLabel(status: SetupExecutionStatus, starting = false
 
 export function canStartConfirmedPlan(status: SetupExecutionStatus, starting = false) {
   return status === "idle" && !starting;
+}
+
+export function runBelongsToConfirmedPlan(
+  confirmedPlanId: string | null | undefined,
+  sessionRunId: string | null | undefined,
+  runStatus: Pick<ExperimentRunStatus, "plan_id" | "run_id"> | null | undefined,
+): boolean {
+  if (!runStatus) return false;
+  return Boolean(
+    (confirmedPlanId && runStatus.plan_id === confirmedPlanId)
+    || (sessionRunId && runStatus.run_id === sessionRunId),
+  );
 }
 
 export function confirmedPlanAction(

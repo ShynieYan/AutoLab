@@ -105,7 +105,7 @@ export function ExperimentResultPage({
   }, [result, runFailed]);
 
   if (restoreError) {
-    return <section className="studio-page">
+    return <section className="studio-page core-console-page">
       <FeedbackState
         tone="danger"
         title="实验结果加载失败"
@@ -115,25 +115,31 @@ export function ExperimentResultPage({
     </section>;
   }
   if (restoring && !runStatus) {
-    return <section className="studio-page"><section className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在恢复实验结果…</strong></section></section>;
+    return <section className="studio-page core-console-page"><section className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在恢复实验结果…</strong></section></section>;
   }
   if (!runStatus) return <EmptyState navigate={navigate} />;
 
-  return <section className="studio-page">
-    <StepPills current="results" navigate={navigate} />
+  return <section className="studio-page results-page core-console-page">
+    <StepPills current="results" navigate={navigate} historicalRunId={runStatus.run_id} />
     <nav className="experiment-breadcrumb" aria-label="面包屑"><button type="button" onClick={() => navigate("history")}>实验中心</button><span>/</span><span>{presentation?.experiment_name ?? result?.experiment_id ?? "当前实验"}</span><span>/</span><strong>实验结果</strong></nav>
-    <header className="studio-page-header">
+    <header className="studio-page-header results-page-header">
       <span className="studio-kicker">实验结果</span>
       <h1>{presentation?.experiment_name ?? result?.experiment_id ?? "实验结果"}</h1>
       <p>结论、评估、设计依据和运行审计均来自后端保存的实验事实。</p>
     </header>
+    <section className="results-context-strip" aria-label="实验结果上下文">
+      <Metric label="运行状态" value={runStatusLabel(runStatus.status)}/>
+      <Metric label="最佳模型" value={result?.best_model ? modelLabel(result.best_model, summary?.model_display_names) : "未产生"}/>
+      <Metric label="主指标" value={metricLabel(metric)}/>
+      <Metric label="Run ID" value={runStatus.run_id ?? "正在生成"}/>
+    </section>
     {error ? <div className="studio-alert danger">{error}</div> : null}
     {loading && !result ? <section className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在加载实验结果…</strong></section> : null}
 
     {!result && runFailed ? <FeedbackState tone="danger" title="实验执行失败" description="实验没有生成可评估结果，运行审计仍保留后端返回的失败阶段和运行记录。" action={<button className="secondary-button" type="button" onClick={() => navigate("run")}>返回运行页</button>} /> : null}
 
     {result || runFailed ? <>
-      <div className="studio-tabs" role="tablist" aria-label="实验结果内容">
+      <div className="studio-tabs results-tabs" role="tablist" aria-label="实验结果内容">
         {visibleTabs.map((tab) => {
           const key = resultTabKey(tab);
           return <button
@@ -150,6 +156,7 @@ export function ExperimentResultPage({
         })}
       </div>
       <div
+        className="results-tab-panel"
         id={`result-panel-${resultTabKey(activeTab)}`}
         role="tabpanel"
         aria-labelledby={`result-tab-${resultTabKey(activeTab)}`}
@@ -171,17 +178,19 @@ function ConclusionTab({ analysis, result, metric, modelNames, presentation, age
   const best = result.ranking.find((row) => row.model_id === result.best_model) ?? result.ranking[0] ?? null;
   const warnings = analysis?.warnings ?? [];
   return <div className="result-tab-stack">
-    <section className="studio-panel result-conclusion-card">
-      <div className="studio-section-heading"><div><span className="studio-kicker">算法分析结果 · 规则分析</span><h2>实验结论</h2></div><Trophy size={22}/></div>
+    <section className="studio-panel result-conclusion-card result-summary-panel">
+      <div className="studio-section-heading"><div><span className="studio-kicker">结果摘要 · 规则分析</span><h2>实验结论</h2></div><Trophy size={22}/></div>
       <div className="studio-metric-strip">
-        <Metric label="推荐模型" value={best ? modelLabel(best.model_id, modelNames) : "暂无可用模型"}/>
+        <Metric label="主指标最佳模型" value={best ? modelLabel(best.model_id, modelNames) : "暂无可用模型"}/>
         <Metric label="核心指标" value={metricLabel(metric)}/>
         <Metric label="最佳分数" value={formatScore(best?.score)}/>
-        <Metric label="目标状态" value={analysis ? recommendationLabel(analysis.recommendation) : "未设置量化实验目标"}/>
+        <Metric label="目标达成情况" value={analysis ? recommendationLabel(analysis.recommendation) : "未设置量化实验目标"}/>
       </div>
-      {agentContext?.session.stop_resolution ? <p className="studio-note"><strong>停止原因：</strong>{agentContext.session.stop_resolution.primary_reason}</p> : null}
-      {agentContext ? <p className="studio-note"><strong>本次优化模式：</strong>{agentContext.session.agent_optimization_mode === "llm_guided" ? "DeepSeek 辅助自动优化" : "规则自动优化"}</p> : null}
-      <p className="studio-note">{analysis?.summary ?? "该历史实验没有保存分析报告，模型排行仍可正常查看。"}</p>
+      <div className="result-summary-notes">
+        {agentContext?.session.stop_resolution ? <p><strong>停止原因：</strong>{agentContext.session.stop_resolution.primary_reason}</p> : null}
+        {agentContext ? <p><strong>本次优化模式：</strong>{agentContext.session.agent_optimization_mode === "llm_guided" ? "DeepSeek 辅助自动优化" : "规则自动优化"}</p> : null}
+        <p>{analysis?.summary ?? "该历史实验没有保存分析报告，模型排行仍可正常查看。"}</p>
+      </div>
       {analysis?.reasons.length ? <section className="insight-section"><h3>主要依据</h3><ul className="insight-list">{analysis.reasons.slice(0, 3).map((item) => <li key={item.code}><CheckCircle2 size={16}/><span>{item.message}</span></li>)}</ul></section> : null}
       <section className="insight-section"><h3>主要风险</h3>{warnings.length ? <ul className="insight-list warning-list">{warnings.slice(0, 3).map((item) => <li key={item.code}><AlertTriangle size={16}/><span>{item.message}</span></li>)}</ul> : <p className="insight-empty">当前分析未识别到需要优先处理的风险。</p>}</section>
     </section>
@@ -211,10 +220,10 @@ function EvaluationTab({ runId, result, summary, metric: _metric }: { runId: str
   const validationReport = result.metrics._validation as { strategy?: string; display_name?: string; group_column?: string; fold_count?: number; warnings?: string[] } | undefined;
   return <div className="result-tab-stack">
     {validationReport?.strategy === "leave_one_group_out" ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">验证设计</span><h2>{validationReport.display_name ?? "留一组交叉验证 / Leave-One-Group-Out"}</h2></div></div><div className="studio-metric-strip"><Metric label="Group 字段" value={validationReport.group_column ?? "未记录"}/><Metric label="实际 Fold 数" value={validationReport.fold_count ?? "未记录"}/></div><p className="studio-note">每个 Group 依次作为验证集，其余 Group 用于训练；该策略未被降级。</p>{validationReport.warnings?.map((warning) => <div className="studio-alert warning" key={warning}>{warning}</div>)}</section> : null}
-    <section className="studio-panel">
+    <section className="studio-panel results-ranking-panel">
       <div className="studio-section-heading"><div><span className="studio-kicker">真实训练结果</span><h2>模型排行榜</h2></div></div>
-      {result.ranking.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>排名</th><th>模型</th><th>{firstMetricLabel}</th><th>{secondMetricLabel}</th><th>CV均值</th><th>CV标准差</th><th>训练耗时</th><th>状态</th></tr></thead><tbody>
-        {result.ranking.map((row) => { const scalar = summary?.evaluation_summary?.models.find((item) => item.model_id === row.model_id)?.scalar_metrics ?? {}; const stats = foldStats(result.metrics[row.model_id]?.best_fold_scores); const first = regression ? scalar.rmse : scalar.macro_f1 ?? (row.metric === "macro_f1" ? row.score : null); const second = regression ? scalar.mae : scalar.accuracy; return <tr key={row.model_id}><td>{row.rank}</td><td>{modelLabel(row.model_id, summary?.model_display_names)}</td><td>{formatScore(first)}</td><td>{formatScore(second)}</td><td>{formatScore(stats.mean ?? row.score)}</td><td>{formatScore(stats.std)}</td><td>{row.fit_time_sec.toFixed(2)} 秒</td><td>{row.model_id === result.best_model ? "最佳模型" : "完成"}</td></tr>; })}
+      {result.ranking.length ? <div className="table-wrap studio-table-card evaluation-ranking"><table><thead><tr><th>排名</th><th>模型</th><th className="numeric-cell">{firstMetricLabel}</th><th className="numeric-cell">{secondMetricLabel}</th><th className="numeric-cell">CV均值</th><th className="numeric-cell">CV标准差</th><th className="numeric-cell">训练耗时</th><th>状态</th></tr></thead><tbody>
+        {result.ranking.map((row) => { const scalar = summary?.evaluation_summary?.models.find((item) => item.model_id === row.model_id)?.scalar_metrics ?? {}; const stats = foldStats(result.metrics[row.model_id]?.best_fold_scores); const first = regression ? scalar.rmse : scalar.macro_f1 ?? (row.metric === "macro_f1" ? row.score : null); const second = regression ? scalar.mae : scalar.accuracy; const isBest = row.model_id === result.best_model; return <tr className={isBest ? "best-model-row" : undefined} key={row.model_id}><td className="numeric-cell">{row.rank}</td><td><strong>{modelLabel(row.model_id, summary?.model_display_names)}</strong></td><td className="numeric-cell">{formatScore(first)}</td><td className="numeric-cell">{formatScore(second)}</td><td className="numeric-cell">{formatScore(stats.mean ?? row.score)}</td><td className="numeric-cell">{formatScore(stats.std)}</td><td className="numeric-cell">{row.fit_time_sec.toFixed(2)} 秒</td><td><span className={`studio-status-pill ${isBest ? "success" : "neutral"}`}>{isBest ? "最佳模型" : "完成"}</span></td></tr>; })}
       </tbody></table></div> : <p className="insight-empty">没有成功完成训练的模型。</p>}
     </section>
     <FlashConstraintResult result={result} modelNames={summary?.model_display_names ?? {}}/>
@@ -224,7 +233,8 @@ function EvaluationTab({ runId, result, summary, metric: _metric }: { runId: str
     {result.ranking.map((row) => {
       const light = summary?.evaluation_summary?.models.find((item) => item.model_id === row.model_id) ?? null;
       const params = parameterRows(row.best_params);
-      return <section className="studio-panel" key={row.model_id}><div className="studio-section-heading"><div><h3>{modelLabel(row.model_id, summary?.model_display_names)}</h3><p>最佳参数以训练结果原值展示。</p></div></div>{params.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>参数</th><th>取值</th></tr></thead><tbody>{params.map((item) => <tr key={item.name}><td><code>{item.name}</code></td><td>{item.value}</td></tr>)}</tbody></table></div> : <p className="studio-note">该模型没有保存可展示的最佳参数。</p>}<ModelEvaluationPanel modelId={row.model_id} summary={light} response={evaluationArtifactsByModel[row.model_id] ?? null} loading={evaluationArtifactLoadingByModel[row.model_id] ?? false} error={evaluationArtifactErrorByModel[row.model_id] ?? null} onLoad={() => void workflowStore.loadEvaluationArtifact(runId, row.model_id)}/></section>;
+      const isBest = row.model_id === result.best_model;
+      return <details className={`studio-panel model-detail-disclosure ${isBest ? "best-model-detail" : ""}`} open={isBest} key={row.model_id}><summary><span><small>{isBest ? "最佳模型" : `排名第 ${row.rank}`}</small><strong>{modelLabel(row.model_id, summary?.model_display_names)}</strong></span><span>参数与评估详情</span></summary><div className="model-detail-content">{params.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>参数</th><th>取值</th></tr></thead><tbody>{params.map((item) => <tr key={item.name}><td><code>{item.name}</code></td><td>{item.value}</td></tr>)}</tbody></table></div> : <p className="studio-note">该模型没有保存可展示的最佳参数。</p>}<ModelEvaluationPanel modelId={row.model_id} summary={light} response={evaluationArtifactsByModel[row.model_id] ?? null} loading={evaluationArtifactLoadingByModel[row.model_id] ?? false} error={evaluationArtifactErrorByModel[row.model_id] ?? null} onLoad={() => void workflowStore.loadEvaluationArtifact(runId, row.model_id)}/></div></details>;
     })}
   </div>;
 }
@@ -260,27 +270,27 @@ function DeliveryTab({ result, runId: _runId, report, modelExport, packageManife
   const deploymentGuidance = !packageValid ? blockedReason : deployment ? "已完成模型包完整性和本地主机验证，下一步需要在目标设备上验证。" : "模型包有效，可以运行本地主机部署验证。";
   const previewGuidance = !packageValid ? blockedReason : codePreview ? "Preview 包已生成，可下载交给工程人员继续人工改造和设备验证。" : "模型包有效，可以生成参考调用示例和 C/C++ 接口草案。";
   return <div className="result-tab-stack">
-    <section className="studio-panel">
+    <section className="studio-panel delivery-step-card">
       <div className="studio-section-heading"><div><span className="studio-kicker">交付物 1</span><h2>实验报告</h2><p>把实验事实整理成适合阅读、归档或系统审计的材料。</p></div><span className="studio-status-pill">{report ? "已生成" : "未生成"}</span></div>
       <div className="studio-metric-strip"><Metric label="HTML" value="适合浏览器阅读和汇报"/><Metric label="Markdown" value="适合技术文档或知识库"/><Metric label="JSON 证据包" value="适合系统读取和审计"/></div>
       <div className="studio-alert warning">实验报告不是临床有效性报告、法规合规报告或目标设备测试报告。</div>
       <div className="studio-actions"><button className="primary-button" disabled={busy} onClick={() => void onReport("html")}>生成 HTML</button><button className="secondary-button" disabled={busy} onClick={() => void onReport("markdown")}>生成 Markdown</button><button className="secondary-button" disabled={busy} onClick={() => void onReport("json")}>生成 JSON 证据包</button>{report ? <a className="secondary-button" href={`/api/reports/${encodeURIComponent(report.report_id)}/download`}>下载最近报告</a> : null}</div>
     </section>
-    <section className="studio-panel">
+    <section className="studio-panel delivery-step-card">
       <div className="studio-section-heading"><div><span className="studio-kicker">交付物 2</span><h2>模型交付包</h2><p>把最终模型、输入输出规则和完整性证据整理成可下载交付物。</p></div><span className="studio-status-pill">{packageState}</span></div>
       <div className={`studio-alert ${packageValid ? "success" : "warning"}`}>{packageGuidance}</div>
       {modelExport ? <div className="studio-metric-strip"><Metric label="模型名称" value={modelLabel(modelExport.model_id)}/><Metric label="生成时间" value={new Date(modelExport.created_at).toLocaleString()}/><Metric label="文件大小" value={`${modelExport.file_size_kb} KB`}/><Metric label="Feature 数量" value={packageManifest?.features.length ?? "证据不足"}/><Metric label="Label mapping" value={labelMappingComplete}/><Metric label="加载校验" value={loadValidationLabel}/></div> : null}
       <div className="studio-actions"><button className="primary-button" disabled={busy || !exportAvailable} title={exportAvailable ? "创建可下载的模型交付包" : packageGuidance} onClick={() => void onExport()}>{modelExport ? "重新创建模型交付包" : "创建模型交付包"}</button><button className="secondary-button" disabled={busy || !packageValid} title={packageValid ? "下载受控 ZIP 模型交付包" : blockedReason} onClick={() => void onDownload()}>下载模型交付包</button></div>
       <details className="audit-raw-logs"><summary>高级信息与完整性证据</summary>{modelExport ? <div className="detail-fact-grid"><Metric label="Package ID" value={modelExport.package_id ?? modelExport.export_id}/><Metric label="Export ID" value={modelExport.export_id}/><Metric label="完整 checksum" value={modelExport.checksum || "证据不足"}/><Metric label="Manifest 摘要" value={modelExport.manifest_summary || "证据不足"}/><Metric label="证据等级" value={modelExport.evidence_level || "证据不足"}/><Metric label="生成器版本" value={packageManifest?.generator_version ?? "证据不足"}/><Metric label="内部错误详情" value={modelExport.error_message ?? modelExport.error ?? "无"}/></div> : <p className="studio-note">生成模型交付包后可查看 Package ID、checksum 和 Manifest 证据。</p>}{packageManifest ? <><h3>文件清单</h3><ul className="limitation-list">{packageManifest.files.map((file) => <li key={file.path}>{file.path} · {file.size_bytes} B · {file.sha256}</li>)}</ul><details><summary>Manifest JSON</summary><pre className="studio-log-block">{JSON.stringify(packageManifest, null, 2)}</pre></details></> : null}</details>
     </section>
-    <section className="studio-panel">
+    <section className="studio-panel delivery-step-card">
       <div className="studio-section-heading"><div><span className="studio-kicker">交付物 3</span><h2>部署验证</h2><p>检查模型包完整性，并在当前电脑上进行初步运行测量。</p></div><span className="studio-status-pill">{deploymentStatus}</span></div>
       <div className="studio-alert warning">当前部署验证仅代表模型包完整性和本地主机验证，不代表目标医疗设备验证通过，也不代表可以直接量产。</div>
       <p className="studio-note">{deploymentGuidance}</p>
       <button className="primary-button" disabled={busy || !packageValid} title={packageValid ? "运行模型包完整性和本地主机验证" : blockedReason} onClick={() => void onValidate()}>运行部署验证</button>
       {deployment ? <div className="studio-metric-strip"><Metric label="模型文件大小参考" value={measurementLabel(deployment.flash)}/><Metric label="本地主机推理耗时 P50" value={deployment.host_inference.latency_ms_p50 == null ? "证据不足" : `${deployment.host_inference.latency_ms_p50.toFixed(3)} ms`}/><Metric label="RAM" value={measurementLabel(deployment.ram)}/><Metric label="目标设备" value="目标设备待验证"/></div> : null}
     </section>
-    <section className="studio-panel">
+    <section className="studio-panel delivery-step-card">
       <div className="studio-section-heading"><div><span className="studio-kicker">交付物 4 · Preview</span><h2>部署代码 Preview</h2><p>生成参考调用示例和接口草案，帮助工程团队理解接入方式。</p></div><span className="studio-status-pill">{codePreview ? "已生成" : "未生成"}</span></div>
       <div className="studio-alert warning">部署代码 Preview 是帮助理解模型输入输出和接入方式的草案，不是生产级 C/C++ 代码，未经过目标设备编译和验证。</div>
       <div className="studio-metric-strip"><Metric label="Python" value="参考调用示例"/><Metric label="C/C++" value="接口草案"/><Metric label="ZIP" value="Preview 包"/></div>

@@ -17,7 +17,7 @@ test("setupSession包含完整阶段状态且默认采用AI辅助设计", () => 
   assert.equal(session.agentOptimizationDraft.strength, "standard");
   assert.equal(session.agentOptimizationDraft.maxTotalTrials, 100);
   assert.equal(session.agentOptimizationDraft.maxRounds, 3);
-  assert.equal(session.agentOptimizationDraft.authorizationConfirmed, false);
+  assert.equal(session.agentOptimizationDraft.authorizationConfirmed, true);
   assert.equal(session.currentStage, "analysis");
   assert.equal(session.confirmationStatus, "draft");
   assert.deepEqual(session.fieldDecisions, {});

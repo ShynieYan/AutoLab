@@ -13,6 +13,12 @@ test("新建任务直接进入结构化表格实验设计", () => {
   assert.doesNotMatch(sidebar, /startNew\(\).*navigate\("home"\)/);
 });
 
+test("品牌按钮返回首页且不重置当前实验草稿", () => {
+  assert.match(sidebar, /className="sidebar-brand brand-button"[\s\S]*navigate\("home"\)/);
+  assert.match(sidebar, /aria-label="返回 AutoLab 首页"/);
+  assert.doesNotMatch(sidebar, /className="sidebar-brand brand-button" onClick=\{startNew\}/);
+});
+
 test("侧栏保留状态快捷入口、最近实验和统一设置", () => {
   assert.match(sidebar, />实验中心</);
   for (const entry of [">运行中<", ">已完成<", ">失败<"]) {
@@ -45,10 +51,12 @@ test("统一设置页继续包含 LLM 和工作区能力", () => {
   assert.match(settings, /Workspace 治理/);
 });
 
-test("实验中心内部筛选逻辑保留但不显示状态下拉，Results 四个 Tab 保持不变", () => {
-  for (const text of ["query", "status", "controlMode", "page_size", "compareExperiments"]) assert.match(history, new RegExp(text));
+test("实验中心保留核心查询但不显示状态或控制方式下拉，Results 四个 Tab 保持不变", () => {
+  for (const text of ["query", "status", "page_size", "compareExperiments"]) assert.match(history, new RegExp(text));
   assert.doesNotMatch(history, /aria-label="状态筛选"/);
   assert.doesNotMatch(history, /<option value="">全部状态<\/option>/);
+  assert.doesNotMatch(history, /aria-label="控制方式筛选"/);
+  assert.doesNotMatch(history, /<th>控制方式<\/th>/);
   assert.match(history, /autolab:history-filter/);
   for (const tab of ["实验结论", "模型评估", "实验交付", "运行记录与审计"]) assert.match(resultsNavigation, new RegExp(tab));
 });

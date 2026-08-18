@@ -117,8 +117,7 @@ export function buildAgentSessionPayload(
               },
             ]
           : []),
-        ...(draft.considerModelSize &&
-        confirmed.experiment_plan.resource_constraints?.flash_limit_enabled
+        ...(confirmed.experiment_plan.resource_constraints?.flash_limit_enabled
           ? [
               {
                 constraint_id: "model-size",

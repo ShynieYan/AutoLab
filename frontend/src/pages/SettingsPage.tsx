@@ -53,15 +53,15 @@ export function SettingsPage() {
   async function execute() { if (!plan) return; setBusy(true); try { const result = await executeWorkspaceCleanup(plan.cleanup_id); setMessage(`已删除 ${result.deleted_file_count} 个文件。`); setPlan(null); await load(); } finally { setBusy(false); } }
 
   const fallbackMessage = fallbackNotice(llm, form.agent_optimization_mode);
-  return <section className="page-stack settings-page">
+  return <section className="page-stack studio-page settings-page core-console-page">
     <PageHeader title="工作区设置" description="配置 Agent 自动优化模式、LLM 安全接入与本地工作区治理。" />
     {message ? <div className="alert warning">{message}</div> : null}
-    <section className="studio-panel">
+    <section className="studio-panel settings-mode-panel">
       <div className="studio-section-heading"><div><span className="studio-kicker">Agent Optimization</span><h2>Agent 优化模式</h2></div><ShieldCheck/></div>
       <div className={`studio-alert ${llm?.agent_mode_effective === "llm_guided" ? "success" : "warning"}`} role="status">
         <strong>当前实际生效：{llm ? agentModeLabel(llm.agent_mode_effective) : "正在读取"}</strong>
       </div>
-      <div className="detail-fact-grid">
+      <div className="detail-fact-grid settings-mode-grid" role="radiogroup" aria-label="Agent 优化模式">
         <label className="advisor-change"><input type="radio" name="agent-mode" checked={form.agent_optimization_mode === "rule_based"} onChange={() => setForm({ ...form, agent_optimization_mode: "rule_based" })}/><span><strong>规则自动优化</strong><small>使用 AutoLab 内置规则进行自动优化，不调用 DeepSeek。</small></span></label>
         <label className="advisor-change"><input type="radio" name="agent-mode" checked={form.agent_optimization_mode === "llm_guided"} onChange={() => setForm({ ...form, agent_optimization_mode: "llm_guided" })}/><span><strong>DeepSeek 辅助自动优化</strong><small>运行过程中调用 DeepSeek 生成优化建议。建议通过系统安全检查和执行能力检查后，才可能被 Agent 自动采纳。</small></span></label>
       </div>
@@ -74,9 +74,9 @@ export function SettingsPage() {
         <p>不会发送原始 CSV 行、模型文件、密钥、本地路径或完整日志。LLM 不能修改目标字段；DeepSeek 不能修改 Target / Group / Metric / Validation，也不能增加总预算。</p>
       </div>
     </section>
-    <section className="studio-panel">
+    <section className="studio-panel settings-connection-panel">
       <div className="studio-section-heading"><div><span className="studio-kicker">LLM 设置</span><h2>安全接入与规则回退</h2></div><ShieldCheck/></div>
-      <div className="detail-fact-grid">
+      <div className="detail-fact-grid settings-connection-grid">
         <label>服务类型<select value={form.provider_type} onChange={(event) => setForm({ ...form, provider_type: event.target.value })}><option value="disabled">Disabled / Rule-only</option><option value="openai_compatible">OpenAI Compatible</option><option value="ollama">Ollama</option><option value="deepseek_glm">DeepSeek / GLM Compatible</option></select></label>
         <label>服务地址（Base URL）<input value={form.base_url} onChange={(event) => setForm({ ...form, base_url: event.target.value })}/></label>
         <label>模型名称<input value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })}/></label>

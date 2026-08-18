@@ -24,7 +24,7 @@ export function ModelEvaluationPanel({ modelId, summary, response, loading, erro
     {coverage ? <div className="evaluation-coverage"><strong>预测覆盖情况</strong><span>{coverage.predicted_count} / {coverage.original_count}</span><span>{coverage.complete_oof ? "完整 OOF" : `缺失 ${coverage.missing_count}，重复 ${coverage.duplicate_count}`}</span></div> : null}
     <EvaluationWarnings warnings={warnings}/>
     {artifact ? <VisualEvaluation artifact={artifact}/> : null}
-    {artifact?.classification ? <div className="evaluation-detail-grid"><div><h5>混淆矩阵</h5><ConfusionMatrixTable artifact={artifact.classification.confusion_matrix}/></div><div><h5>分类报告（逐类别 Precision / Recall / F1）</h5><ClassMetricsTable metrics={artifact.classification.class_metrics}/></div></div> : null}
+    {artifact?.classification ? <div className="evaluation-detail-grid"><div><h5>混淆矩阵</h5><details className="evaluation-data-table"><summary>数据表</summary><ConfusionMatrixTable artifact={artifact.classification.confusion_matrix}/></details></div><div><h5>分类报告（逐类别 Precision / Recall / F1）</h5><ClassMetricsTable metrics={artifact.classification.class_metrics}/></div></div> : null}
     {artifact?.regression ? <div className="regression-sample-meta"><h5>回归展示数据</h5><div className="evaluation-facts"><div><span>原始样本数</span><strong>{artifact.regression.sample_metadata.original_count}</strong></div><div><span>展示点数</span><strong>{artifact.regression.sample_metadata.display_count}</strong></div><div><span>是否采样</span><strong>{artifact.regression.sample_metadata.sampled ? "是" : "否"}</strong></div></div><p className="studio-note">残差定义：真实值 − 预测值。</p></div> : null}
   </section>;
 }

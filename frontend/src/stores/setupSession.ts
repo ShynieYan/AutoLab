@@ -30,7 +30,7 @@ export function createSetupSession(dataset: DatasetSummary, review: AIReview | n
       considerModelSize: false,
       considerStability: true,
       mutableFields: ["models", "search_space", "trial_allocation", "model_complexity", "class_imbalance"],
-      authorizationConfirmed: false
+      authorizationConfirmed: true
     }
   };
 }

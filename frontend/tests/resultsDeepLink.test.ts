@@ -45,11 +45,11 @@ test("direct Results entry restores backend state by run_id and degrades safely"
   assert.match(results, /本次实验未生成可评估模型/);
 });
 
-test("tab switching updates the stable URL and failed runs prefer audit", () => {
+test("tab switching updates the stable URL and historical run audit opens the real run workspace", () => {
   assert.match(results, /onTabChange\?\.\(tab\)/);
   assert.match(app, /history\[mode === "push" \? "pushState" : "replaceState"\]/);
-  assert.match(app, /runStatus\.status === "failed" \? "运行记录与审计" : "实验结论"/);
-  assert.match(app, /tab === "audit" \|\| runStatus\.status === "failed"/);
+  assert.match(app, /status\?\.status === "failed" \? "运行记录与审计" : "实验结论"/);
+  assert.match(app, /tab === "audit" \|\| runStatus\.status === "failed"[\s\S]*openRunLocation\(runId\)/);
 });
 
 test("all primary result entry points use the recoverable Results navigation", () => {

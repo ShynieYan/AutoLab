@@ -6,6 +6,7 @@ import {
   confirmedPlanAction,
   executionStatusFromAgentSession,
   launchButtonLabel,
+  runBelongsToConfirmedPlan,
 } from "../src/components/setup/experimentLaunchState.ts";
 
 test("只有尚未启动的确认方案显示可用启动按钮", () => {
@@ -52,4 +53,28 @@ test("Agent会话状态恢复为Setup执行状态并保持终态", () => {
   assert.equal(executionStatusFromAgentSession("completed"), "completed");
   assert.equal(executionStatusFromAgentSession("failed"), "failed");
   assert.equal(executionStatusFromAgentSession("cancelled"), "failed");
+});
+
+test("运行证据只锁定其所属的已确认方案", () => {
+  assert.equal(
+    runBelongsToConfirmedPlan("plan-current", null, {
+      plan_id: "plan-previous",
+      run_id: "run-previous",
+    }),
+    false,
+  );
+  assert.equal(
+    runBelongsToConfirmedPlan("plan-current", null, {
+      plan_id: "plan-current",
+      run_id: "run-current",
+    }),
+    true,
+  );
+  assert.equal(
+    runBelongsToConfirmedPlan("plan-current", "run-current", {
+      plan_id: null,
+      run_id: "run-current",
+    }),
+    true,
+  );
 });

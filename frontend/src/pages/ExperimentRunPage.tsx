@@ -1,7 +1,7 @@
 import { BarChart3, Clock3, RefreshCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { PageKey } from "../app/App";
-import { getRunResult, getRunStatus } from "../api/client";
+import { getExperimentDesignSnapshot, getRunResult, getRunStatus } from "../api/client";
 import { StepPills } from "../components/StepPills";
 import { FeedbackState } from "../components/feedback/FeedbackState";
 import { modelLabel, runStageLabel, runStatusLabel, validationLabel } from "../components/presentation/displayLabels";
@@ -9,14 +9,37 @@ import { buildExecutionPlan, buildRunProvenance } from "../components/run/runPro
 import { AgentRunWorkspace } from "../components/run/AgentRunWorkspace";
 import { useWorkflow } from "../stores/useWorkflow";
 import { workflowStore } from "../stores/workflowStore";
+import type { ExperimentDesignSnapshot } from "../types/p0";
 
-type Props = { navigate: (page: PageKey) => void };
+type Props = { navigate: (page: PageKey) => void; historicalRunId?: string | null };
 
-export function ExperimentRunPage({ navigate }: Props) {
-  const { result, runStatus, setupSession } = useWorkflow();
+export function ExperimentRunPage({ navigate, historicalRunId = null }: Props) {
+  const { result, runStatus: storedRunStatus, setupSession } = useWorkflow();
+  const [historicalSnapshot, setHistoricalSnapshot] = useState<ExperimentDesignSnapshot | null>(null);
+  const [historicalLoading, setHistoricalLoading] = useState(Boolean(historicalRunId));
   const [polling, setPolling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const runStatus = historicalRunId && storedRunStatus?.run_id !== historicalRunId ? null : storedRunStatus;
+
+  useEffect(() => {
+    if (!historicalRunId) {
+      setHistoricalSnapshot(null);
+      setHistoricalLoading(false);
+      return;
+    }
+    let active = true;
+    setHistoricalLoading(true);
+    Promise.allSettled([getRunStatus(historicalRunId), getExperimentDesignSnapshot(historicalRunId)])
+      .then(([statusResult, snapshotResult]) => {
+        if (!active) return;
+        if (statusResult.status === "fulfilled") workflowStore.setRunStatus(statusResult.value);
+        else setError("无法恢复该历史实验的运行状态，请返回实验中心重试。");
+        if (snapshotResult.status === "fulfilled") setHistoricalSnapshot(snapshotResult.value);
+      })
+      .finally(() => { if (active) setHistoricalLoading(false); });
+    return () => { active = false; };
+  }, [historicalRunId]);
 
 
   async function refreshNow() {
@@ -56,9 +79,13 @@ export function ExperimentRunPage({ navigate }: Props) {
     }).catch((reason) => setError(reason instanceof Error ? reason.message : "实验结果加载失败"));
   }, [result, runStatus]);
 
-  if (setupSession?.executionMode === "agent_optimization") return <AgentRunWorkspace navigate={navigate}/>;
+  if (historicalLoading) return <section className="studio-page core-console-page"><StepPills current="run" navigate={navigate} historicalRunId={historicalRunId}/><div className="studio-panel loading-state"><RefreshCcw size={18}/><strong>正在恢复真实运行界面…</strong></div></section>;
 
-  if (!runStatus) return <section className="studio-page"><StepPills current="run" navigate={navigate}/><header className="studio-page-header"><span className="studio-kicker">实验运行</span><h1>还没有启动实验</h1><p>请先在详细方案中确认实验设计。</p></header><button className="primary-button" type="button" onClick={() => navigate("plan")}>返回详细方案</button></section>;
+  const historicalAgentSessionId = historicalSnapshot?.execution_mode === "agent_optimization" ? historicalSnapshot.agent_session?.session_id : null;
+  if (historicalAgentSessionId) return <AgentRunWorkspace navigate={navigate} sessionId={historicalAgentSessionId} historicalRunId={historicalRunId} readOnly/>;
+  if (!historicalRunId && setupSession?.executionMode === "agent_optimization") return <AgentRunWorkspace navigate={navigate}/>;
+
+  if (!runStatus) return <section className="studio-page core-console-page"><StepPills current="run" navigate={navigate}/><header className="studio-page-header"><span className="studio-kicker">实验运行</span><h1>还没有启动实验</h1><p>请先在详细方案中确认实验设计。</p></header><button className="primary-button" type="button" onClick={() => navigate("plan")}>返回详细方案</button></section>;
 
   const completed = runStatus.status === "completed";
   const failed = runStatus.status === "failed";
@@ -70,8 +97,8 @@ export function ExperimentRunPage({ navigate }: Props) {
   const actualModels = runStatus.compile_feedback?.executed_models.map((item) => item.display_name || modelLabel(item.id)) ?? provenance.models;
   const validationReport = result?.metrics._validation as { strategy?: string; fold_count?: number; warnings?: string[] } | undefined;
 
-  return <section className="studio-page">
-    <StepPills current="run" navigate={navigate}/>
+  return <section className="studio-page core-console-page">
+    <StepPills current="run" navigate={navigate} historicalRunId={runStatus.run_id}/>
     <header className="studio-page-header"><span className="studio-kicker">实验运行</span><h1>{completed ? "实验已完成" : failed ? "实验运行失败" : "实验正在执行"}</h1><p>AutoLab 当前采用同步执行；页面只展示后端返回的真实阶段，不模拟 Trial、Fold 或百分比。</p></header>
     {error ? <FeedbackState tone="danger" title="运行状态暂时无法更新" description={error} action={runStatus.run_id && !completed && !failed ? <button className="secondary-button" type="button" disabled={polling} onClick={() => void refreshNow()}>重新查询</button> : null} /> : null}
 

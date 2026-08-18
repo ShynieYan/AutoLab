@@ -18,6 +18,7 @@ import { ExperimentLaunchPanel } from "../components/setup/ExperimentLaunchPanel
 import {
   canStartConfirmedPlan,
   executionStatusFromAgentSession,
+  runBelongsToConfirmedPlan,
 } from "../components/setup/experimentLaunchState";
 import { PlanProposalPanel } from "../components/setup/PlanProposalPanel";
 import { StepPills } from "../components/StepPills";
@@ -44,13 +45,37 @@ export function AgentPlanPage({
   const [agentMode, setAgentMode] = useState<
     "rule_based" | "llm_guided" | "rule_fallback"
   >("rule_based");
+  const [agentProvider, setAgentProvider] = useState<string | null>(null);
+  const [agentModel, setAgentModel] = useState<string | null>(null);
   const session = setupSession;
-  const isReadOnly = isExperimentLocked(session, runStatus, Boolean(result));
+  const currentRunStatus = runBelongsToConfirmedPlan(
+    session?.confirmedPlanId,
+    session?.runId,
+    runStatus,
+  )
+    ? runStatus
+    : null;
+  const hasCurrentResult = Boolean(result && currentRunStatus);
+  const isReadOnly = isExperimentLocked(
+    session,
+    currentRunStatus,
+    hasCurrentResult,
+  );
+  const hasFinishedCurrentRun =
+    session?.executionStatus === "completed" || hasCurrentResult;
 
   useEffect(() => {
     void getLLMSettings()
-      .then((settings) => setAgentMode(settings.agent_mode_effective))
-      .catch(() => setAgentMode("rule_based"));
+      .then((settings) => {
+        setAgentMode(settings.agent_mode_effective);
+        setAgentProvider(settings.provider_type);
+        setAgentModel(settings.model || null);
+      })
+      .catch(() => {
+        setAgentMode("rule_based");
+        setAgentProvider(null);
+        setAgentModel(null);
+      });
   }, []);
 
   useEffect(() => {
@@ -110,7 +135,7 @@ export function AgentPlanPage({
 
   if (!session?.planPreview)
     return (
-      <section className="studio-page">
+      <section className="studio-page core-console-page">
         <StepPills current="plan" navigate={navigate} />
         <header className="studio-page-header">
           <span className="studio-kicker">详细方案</span>
@@ -314,30 +339,37 @@ export function AgentPlanPage({
   }
 
   return (
-    <section className="studio-page plan-studio-page">
+    <section className="studio-page plan-studio-page core-console-page">
       <StepPills current="plan" navigate={navigate} />
-      <header className="studio-page-header">
+      <header className="studio-page-header plan-page-header">
         <span className="studio-kicker">详细方案</span>
         <h1>检查并确认实验方案</h1>
         <p>
-          核对最终执行内容、设计依据和执行检查后确认方案；确认不会立即启动运行。
+          首先核对实验摘要与执行条件；字段来源和能力检查保留为辅助证据，确认不会立即启动运行。
         </p>
       </header>
-      <div className="studio-alert success">
-        <strong>
-          当前优化模式：
-          {agentMode === "llm_guided"
-            ? "DeepSeek 辅助自动优化"
-            : agentMode === "rule_fallback"
-              ? "规则自动优化（DeepSeek 不可用，已回退）"
-              : "规则自动优化"}
-        </strong>
-        <p>
-          {agentMode === "llm_guided"
-            ? "运行过程中调用 DeepSeek 生成优化建议。建议通过安全检查和执行能力检查后，才可能被 Agent 自动采纳。"
-            : "使用 AutoLab 内置规则进行自动优化，不调用 DeepSeek。"}
-        </p>
-      </div>
+      <section className="agent-mode-strip plan-mode-strip" aria-label="当前 Agent 优化模式">
+        <div>
+          <strong>
+            当前优化模式：
+            {agentMode === "llm_guided"
+              ? "DeepSeek 辅助自动优化"
+              : agentMode === "rule_fallback"
+                ? "规则自动优化（DeepSeek 不可用，已回退）"
+                : "规则自动优化"}
+          </strong>
+          <p>
+            {agentMode === "llm_guided"
+              ? "运行过程中调用 DeepSeek 生成候选建议；建议通过安全检查和执行能力检查后，才可能被 Agent 自动采纳。"
+              : "使用 AutoLab 内置规则进行自动优化，不调用 DeepSeek。"}
+          </p>
+        </div>
+        {agentMode === "llm_guided" ? (
+          <small>
+            Provider / Model：{agentProvider ?? "未记录"} / {agentModel ?? "未记录"}
+          </small>
+        ) : null}
+      </section>
       {isReadOnly ? (
         <div className="studio-alert warning" role="status">
           <div>
@@ -357,9 +389,13 @@ export function AgentPlanPage({
               <button
                 className="secondary-button"
                 type="button"
-                onClick={() => navigate("results")}
+                onClick={() =>
+                  navigate(hasFinishedCurrentRun ? "results" : "run")
+                }
               >
-                查看结果与复现证据
+                {hasFinishedCurrentRun
+                  ? "查看结果与复现证据"
+                  : "返回运行页继续"}
               </button>
             </div>
           </div>

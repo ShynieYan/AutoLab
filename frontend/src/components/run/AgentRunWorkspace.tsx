@@ -3,12 +3,8 @@ import {
   BarChart3,
   Bot,
   CheckCircle2,
-  Clock3,
-  Code2,
   FileText,
-  PackageCheck,
   RefreshCcw,
-  RotateCcw,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -39,6 +35,10 @@ import {
 } from "../presentation/displayLabels";
 import { executionStatusFromAgentSession } from "../setup/experimentLaunchState";
 import { StepPills } from "../StepPills";
+import {
+  failedModelCountLabel,
+  successfulModelCountLabel,
+} from "./runDisplayState";
 
 const storageKey = "autolab.agent.session_id";
 const terminalStatuses = ["completed", "failed", "cancelled"];
@@ -121,14 +121,23 @@ function lineageEventPresentation(
 
 export function AgentRunWorkspace({
   navigate,
+  sessionId,
+  historicalRunId = null,
+  readOnly = false,
 }: {
   navigate: (page: PageKey) => void;
+  sessionId?: string | null;
+  historicalRunId?: string | null;
+  readOnly?: boolean;
 }) {
   const [detail, setDetail] = useState<AgentSessionDetail | null>(null);
   const [roundRuns, setRoundRuns] = useState<
     Record<string, ExperimentRunStatus>
   >({});
   const [selectedRoundId, setSelectedRoundId] = useState<string | null>(null);
+  const [expandedRoundIds, setExpandedRoundIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -138,20 +147,20 @@ export function AgentRunWorkspace({
   const localExecutionStartedAt = useRef<number | null>(null);
 
   useEffect(() => {
-    const sessionId = localStorage.getItem(storageKey);
-    if (!sessionId) {
+    const resolvedSessionId = sessionId ?? localStorage.getItem(storageKey);
+    if (!resolvedSessionId) {
       setError("未找到自主优化会话，请返回详细方案重新确认运行方式。");
       setLoading(false);
       return;
     }
-    void getAgentSession(sessionId)
+    void getAgentSession(resolvedSessionId)
       .then(setDetail)
       .catch(() => setError("自主优化状态暂时无法读取，请稍后重试。"))
       .finally(() => setLoading(false));
-  }, []);
+  }, [sessionId]);
 
   useEffect(() => {
-    if (!detail) return;
+    if (!detail || readOnly) return;
     const setupSession = workflowStore.getSnapshot().setupSession;
     if (
       !setupSession ||
@@ -179,10 +188,11 @@ export function AgentRunWorkspace({
         ? { ...setupSession.confirmedPlan, status: planStatus }
         : null,
     });
-  }, [detail?.session.session_version, detail?.session.status]);
+  }, [detail?.session.session_version, detail?.session.status, readOnly]);
 
   useEffect(() => {
     if (
+      readOnly ||
       !detail ||
       terminalStatuses.includes(detail.session.status) ||
       autoStarted.current
@@ -190,7 +200,7 @@ export function AgentRunWorkspace({
       return;
     autoStarted.current = true;
     void executeAutomatically(detail);
-  }, [detail?.session.session_id]);
+  }, [detail?.session.session_id, readOnly]);
 
   useEffect(() => {
     if (!detail || terminalStatuses.includes(detail.session.status)) return;
@@ -228,6 +238,17 @@ export function AgentRunWorkspace({
       active = false;
     };
   }, [detail?.rounds]);
+
+  const latestRoundId = detail?.rounds.length
+    ? detail.rounds[detail.rounds.length - 1].round_id
+    : undefined;
+  useEffect(() => {
+    if (!latestRoundId) return;
+    setExpandedRoundIds((current) => {
+      if (current.has(latestRoundId)) return current;
+      return new Set([latestRoundId]);
+    });
+  }, [latestRoundId]);
 
   async function publishBest(latest: AgentSessionDetail) {
     const runId = latest.session.current_best_ref?.run_id;
@@ -319,8 +340,8 @@ export function AgentRunWorkspace({
 
   if (loading)
     return (
-      <section className="studio-page">
-        <StepPills current="run" navigate={navigate} />
+      <section className="studio-page core-console-page">
+        <StepPills current="run" navigate={navigate} historicalRunId={historicalRunId} />
         <div className="studio-panel loading-state">
           <RefreshCcw size={18} />
           <strong>正在加载自主优化状态…</strong>
@@ -329,13 +350,13 @@ export function AgentRunWorkspace({
     );
   if (!detail)
     return (
-      <section className="studio-page">
-        <StepPills current="run" navigate={navigate} />
+      <section className="studio-page core-console-page">
+        <StepPills current="run" navigate={navigate} historicalRunId={historicalRunId} />
         <div className="studio-alert danger" role="alert">
           {error}
         </div>
-        <button className="secondary-button" onClick={() => navigate("plan")}>
-          返回详细方案
+        <button className="secondary-button" onClick={() => navigate(readOnly ? "history" : "plan")}>
+          {readOnly ? "返回实验中心" : "返回详细方案"}
         </button>
       </section>
     );
@@ -400,14 +421,9 @@ export function AgentRunWorkspace({
     terminal,
     Boolean(best),
   );
-  function openDetail(tabName: string) {
-    if (!best?.run_id) return;
-    globalThis.location.hash = `/experiments/${encodeURIComponent(best.run_id)}/${tabName}`;
-  }
-
   return (
-    <section className="studio-page agent-run-workspace">
-      <StepPills current="run" navigate={navigate} />
+    <section className="studio-page agent-run-workspace core-console-page">
+      <StepPills current="run" navigate={navigate} historicalRunId={historicalRunId ?? best?.run_id ?? latestRound?.run_id ?? null} />
       <header className="studio-page-header">
         <span className="studio-kicker">自动优化任务</span>
         <h1>
@@ -422,23 +438,18 @@ export function AgentRunWorkspace({
           会在授权范围内连续完成实验和决策，满足停止条件后自动结束，无需人工逐轮确认。
         </p>
       </header>
-      <section className="studio-panel">
-        <div className="studio-section-heading"><div><span className="studio-kicker">Agent 优化模式</span><h2>{session.agent_optimization_mode === "llm_guided" ? "DeepSeek 辅助自动优化" : "规则自动优化"}</h2></div><Bot size={20}/></div>
-        <p className="studio-note">{session.agent_optimization_mode === "llm_guided" ? `运行过程中调用 DeepSeek 生成优化建议。建议通过安全检查和执行能力检查后，才可能被 Agent 自动采纳。Provider / Model：${session.llm_provider ?? "未记录"} / ${session.llm_model ?? "未记录"}；每轮最多采纳 1 个、Session 最多采纳 2 个 DeepSeek 辅助动作。` : "使用 AutoLab 内置规则进行自动优化，不调用 DeepSeek。"}</p>
-      </section>
-
       {error ? (
         <div className="studio-alert danger" role="alert">
           <strong>自主优化暂时无法继续</strong>
           <p>{error}</p>
-          <button
+          {!readOnly ? <button
             className="secondary-button compact"
             disabled={running}
             onClick={retry}
           >
             <RefreshCcw size={15} />
             重新同步并继续
-          </button>
+          </button> : null}
         </div>
       ) : null}
 
@@ -446,26 +457,71 @@ export function AgentRunWorkspace({
         className={`studio-panel run-hero-panel agent-run-hero ${failed ? "danger" : terminal ? "success" : ""}`}
         aria-live="polite"
       >
-        <div>
-          <span className="studio-kicker">
+        <div className="agent-run-hero-heading">
+          <div>
+            <span className="studio-kicker">运行状态摘要</span>
+            <h2>{terminal ? stopDetail : `正在执行第 ${activeRound} 轮优化`}</h2>
+            <p>会话编号：{session.session_id}</p>
+          </div>
+          <span className={`studio-status-pill ${session.status}`}>
             {agentStatusLabel(session.status)}
           </span>
-          <h2>{terminal ? stopDetail : `正在执行第 ${activeRound} 轮优化`}</h2>
-          <p>会话编号：{session.session_id}</p>
         </div>
-        <div className="run-live-facts">
-          <Clock3 size={18} />
+        <div className="studio-metric-strip agent-run-summary-grid">
+          <Metric
+            label="当前 Round"
+            value={`${session.budget_consumption.rounds_used} / ${session.authorization.budget_grant.max_rounds}`}
+          />
+          <Metric
+            label="已用 Trial"
+            value={`${session.budget_consumption.trials_used} / ${session.authorization.budget_grant.max_total_trials}`}
+          />
+          <Metric label="运行耗时" value={formatDuration(elapsedSeconds)} />
+          <Metric
+            label="当前最佳模型"
+            value={best ? modelLabel(best.model_id) : "尚未产生"}
+          />
+          <Metric
+            label="当前最佳指标"
+            value={best ? best.primary_score.toFixed(4) : "尚未产生"}
+          />
+          <Metric
+            label="是否达标"
+            value={best ? (targetReached ? "已达到" : "尚未达到") : "等待 Baseline"}
+          />
+          <Metric
+            label={terminal ? "停止原因" : "继续原因"}
+            value={
+              terminal
+                ? stopReasonLabel(session.stop_resolution?.primary_reason)
+                : latestRound?.became_current_best
+                  ? "候选已晋升，继续检查目标与预算"
+                  : "预算与安全边界允许继续"
+            }
+          />
+        </div>
+      </section>
+
+      <section className="agent-mode-strip" aria-label="当前 Agent 优化模式">
+        <div>
           <strong>
-            {terminal
-              ? `总用时 ${formatDuration(elapsedSeconds)}`
-              : `已运行 ${formatDuration(elapsedSeconds)}`}
+            当前优化模式：
+            {session.agent_optimization_mode === "llm_guided"
+              ? "DeepSeek 辅助自动优化"
+              : "规则自动优化"}
           </strong>
-          {running && !terminal ? (
-            <span className="inline-status">
-              <RefreshCcw size={14} /> 正在执行
-            </span>
-          ) : null}
+          <p>
+            {session.agent_optimization_mode === "llm_guided"
+              ? "运行过程中调用 DeepSeek 生成候选建议；建议通过安全检查和执行能力检查后，才可能被 Agent 自动采纳。"
+              : "使用 AutoLab 内置规则进行自动优化，不调用 DeepSeek。"}
+          </p>
         </div>
+        {session.agent_optimization_mode === "llm_guided" ? (
+          <small>
+            Provider / Model：
+            {session.llm_provider ?? "未记录"} / {session.llm_model ?? "未记录"}
+          </small>
+        ) : null}
       </section>
 
       <section className="studio-panel agent-process-panel">
@@ -489,69 +545,10 @@ export function AgentRunWorkspace({
                 <strong>{step.name}</strong>
                 <small>{step.status}</small>
                 <p>{step.result}</p>
-                {step.risk ? <em>{step.risk}</em> : null}
-                <b>{step.next}</b>
               </div>
             </article>
           ))}
         </div>
-      </section>
-
-      <section className="studio-panel agent-progress-panel">
-        <div className="studio-section-heading">
-          <div>
-            <span className="studio-kicker">运行概览</span>
-            <h2>优化目标与实时进度</h2>
-          </div>
-          <span className="studio-status-pill">
-            {primaryObjective
-              ? metricLabel(primaryObjective.metric)
-              : "评价指标"}
-          </span>
-        </div>
-        <div className="studio-metric-strip agent-run-metrics">
-          <Metric
-            label="优化轮次"
-            value={`${session.budget_consumption.rounds_used} / ${session.authorization.budget_grant.max_rounds}`}
-          />
-          <Metric
-            label="试验次数"
-            value={`${session.budget_consumption.trials_used} / ${session.authorization.budget_grant.max_total_trials}`}
-          />
-          <Metric
-            label="累计训练时间"
-            value={`${session.budget_consumption.runtime_minutes.toFixed(2)} 分钟`}
-          />
-          <Metric label="目标值" value={objectiveTarget(targetObjective)} />
-          <Metric
-            label="距离目标"
-            value={
-              best
-                ? objectiveGap(targetObjective, best.primary_score)
-                : "等待 Baseline"
-            }
-          />
-          <Metric
-            label="基线表现"
-            value={
-              session.baseline_ref
-                ? session.baseline_ref.primary_score.toFixed(4)
-                : "尚未建立"
-            }
-          />
-          <Metric
-            label="当前最佳模型"
-            value={best ? modelLabel(best.model_id) : "尚未产生"}
-          />
-          <Metric
-            label="当前最佳指标"
-            value={best ? best.primary_score.toFixed(4) : "尚未产生"}
-          />
-        </div>
-        <p className="studio-note">
-          页面只展示后端返回的真实 Round、Trial 和验证指标；单轮执行期间不模拟
-          Fold 百分比。
-        </p>
       </section>
 
       <section className="studio-panel agent-current-round">
@@ -601,6 +598,14 @@ export function AgentRunWorkspace({
                   : "等待本轮完成"
               }
             />
+            <Metric
+              label="晋升结果"
+              value={
+                latestRound.became_current_best
+                  ? "已晋升为当前最佳"
+                  : "保留原有最佳"
+              }
+            />
           </div>
         ) : (
           <div className="agent-empty-state">
@@ -608,6 +613,38 @@ export function AgentRunWorkspace({
             <p>Agent 正在建立首轮候选方案，完成后会显示真实执行信息。</p>
           </div>
         )}
+        {latestRound?.llm_guidance ? (
+          <div className="latest-guidance-summary">
+            <div className="studio-metric-strip">
+              <Metric
+                label="是否调用 DeepSeek"
+                value={latestRound.llm_guidance.llm_called ? "是" : "否"}
+              />
+              <Metric
+                label="是否被 Agent 采纳"
+                value={latestRound.llm_guidance.adopted_by_agent ? "是" : "否"}
+              />
+              <Metric
+                label="最终采用"
+                value={finalDecisionLabel(
+                  latestRound.llm_guidance.final_decision_source ??
+                    "rule_fallback",
+                )}
+              />
+              <Metric
+                label="未采纳原因"
+                value={
+                  latestRound.llm_guidance.adopted_by_agent
+                    ? "已采纳，无未采纳原因"
+                    : guidanceReason(
+                        latestRound.llm_guidance.not_adopted_reason ??
+                          latestRound.llm_guidance.fallback_reason,
+                      )
+                }
+              />
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <section className="studio-panel agent-iteration-panel">
@@ -657,8 +694,21 @@ export function AgentRunWorkspace({
                   ? "候选已晋升，继续检查目标与预算"
                   : "保留当前最佳，并检查是否还有合法动作";
             return (
-              <article className="agent-iteration-card" key={round.round_id}>
-                <header>
+              <details
+                className="agent-iteration-card"
+                open={expandedRoundIds.has(round.round_id)}
+                onToggle={(event) => {
+                  const isOpen = event.currentTarget.open;
+                  setExpandedRoundIds((current) => {
+                    const next = new Set(current);
+                    if (isOpen) next.add(round.round_id);
+                    else next.delete(round.round_id);
+                    return next;
+                  });
+                }}
+                key={round.round_id}
+              >
+                <summary className="agent-iteration-summary">
                   <div>
                     <span className="studio-kicker">
                       Round {round.round_number} ·{" "}
@@ -671,23 +721,61 @@ export function AgentRunWorkspace({
                   <span className={`studio-status-pill ${round.status}`}>
                     {roundStatusLabel(round.status)}
                   </span>
-                </header>
+                </summary>
+                <div className="agent-iteration-body">
+                <div className="agent-round-summary-grid">
+                  <Metric
+                    label="做了什么"
+                    value={action ? agentActionLabel(action.action_type) : "建立执行方案"}
+                  />
+                  <Metric
+                    label="为什么做"
+                    value={
+                      round.round_number === 1
+                        ? "执行已确认方案，建立可比较的 Baseline。"
+                        : round.became_current_best
+                          ? "本轮候选带来有效提升，更新当前最佳方案。"
+                          : round.candidate_ref
+                            ? "本轮候选未带来有效提升，保留当前最佳方案。"
+                            : "按授权目标执行本轮候选方案。"
+                    }
+                  />
+                  <Metric
+                    label="结果如何"
+                    value={
+                      round.candidate_ref
+                        ? `${modelLabel(round.candidate_ref.model_id)} · ${round.candidate_ref.primary_score.toFixed(4)}`
+                        : roundEndReasonLabel(round.end_reason)
+                    }
+                  />
+                  <Metric
+                    label={terminal && round.round_id === latestRound?.round_id ? "停止原因" : "是否继续"}
+                    value={continueReason}
+                  />
+                </div>
+                <details className="round-advanced-evidence compact-disclosure">
+                  <summary>本轮高级证据</summary>
                 {round.llm_guidance ? <section className="insight-section">
                   <h4>DeepSeek 建议与采纳记录</h4>
                   <div className="studio-metric-strip">
                     <Metric label="当前优化模式" value="DeepSeek 辅助自动优化"/>
                     <Metric label="是否调用 DeepSeek" value={round.llm_guidance.llm_called ? "是" : "否"}/>
                     <Metric label="是否生成建议" value={round.llm_guidance.proposal_generated ? "是" : "否"}/>
-                    <Metric label="Proposal ID" value={round.llm_guidance.proposal_id ?? "未生成"}/>
                     <Metric label="安全检查" value={round.llm_guidance.proposal_generated ? (round.llm_guidance.policy_gate_result.passed ? "安全检查通过" : "安全检查未通过") : "未执行"}/>
                     <Metric label="是否被 Agent 自动采纳" value={round.llm_guidance.adopted_by_agent ? "是" : "否"}/>
-                    <Metric label="采纳 Delta 数" value={round.llm_guidance.accepted_delta_count ?? round.llm_guidance.accepted_deltas.length}/>
-                    <Metric label="拒绝 Delta 数" value={round.llm_guidance.rejected_delta_count ?? round.llm_guidance.rejected_deltas.length}/>
                     <Metric label="是否回退规则 Agent" value={(round.llm_guidance.final_decision_source ?? "rule_fallback") === "rule_fallback" ? "是" : "否"}/>
                     <Metric label="最终采用" value={finalDecisionLabel(round.llm_guidance.final_decision_source ?? "rule_fallback")}/>
                   </div>
-                  {round.llm_guidance.proposal_summary.length ? <p>{round.llm_guidance.proposal_summary.join("；")}</p> : null}
-                  {round.llm_guidance.accepted_deltas.length ? <p>采纳动作：{round.llm_guidance.accepted_deltas.map((item) => String(item.action_type ?? item.delta_type ?? "受控 Delta")).join("、")}</p> : null}
+                  <details className="llm-guidance-details compact-disclosure">
+                    <summary>DeepSeek 技术证据</summary>
+                    <div className="studio-metric-strip">
+                      <Metric label="Proposal ID" value={round.llm_guidance.proposal_id ?? "未生成"}/>
+                      <Metric label="采纳 Delta 数" value={round.llm_guidance.accepted_delta_count ?? round.llm_guidance.accepted_deltas.length}/>
+                      <Metric label="拒绝 Delta 数" value={round.llm_guidance.rejected_delta_count ?? round.llm_guidance.rejected_deltas.length}/>
+                    </div>
+                    {round.llm_guidance.proposal_summary.length ? <p>{round.llm_guidance.proposal_summary.join("；")}</p> : null}
+                    {round.llm_guidance.accepted_deltas.length ? <p>采纳动作：{round.llm_guidance.accepted_deltas.map((item) => String(item.action_type ?? item.delta_type ?? "受控 Delta")).join("、")}</p> : null}
+                  </details>
                   {!round.llm_guidance.adopted_by_agent && round.llm_guidance.not_adopted_reason ? <div className="studio-alert warning">
                     {round.llm_guidance.not_adopted_reason === "no_matching_safe_candidate"
                       ? "DeepSeek 已生成优化建议，并通过安全检查；但本轮建议没有与规则 Agent 的安全候选动作匹配，系统已按保守策略使用规则自动优化。"
@@ -866,18 +954,22 @@ export function AgentRunWorkspace({
                     {continueReason}
                   </p>
                 </div>
-              </article>
+                </details>
+                </div>
+              </details>
             );
           })}
         </div>
       </section>
 
-      <details className="studio-panel agent-run-logs agent-technical-details">
-        <summary>高级运行证据：分轮训练日志</summary>
+      <details className="studio-panel agent-technical-details agent-evidence-hub">
+        <summary>高级运行证据</summary>
+        <div className="agent-evidence-content">
+        <section className="agent-run-logs agent-evidence-section">
         <div className="studio-section-heading">
           <div>
             <span className="studio-kicker">真实运行记录</span>
-            <h2>分轮训练日志</h2>
+            <h2>训练日志 / 技术日志</h2>
           </div>
           <FileText size={20} />
         </div>
@@ -924,13 +1016,25 @@ export function AgentRunWorkspace({
               </span>
               <span>
                 成功模型：
-                <strong>{selectedRun?.completed_models.length ?? 0}</strong>
+                <strong>
+                  {successfulModelCountLabel(
+                    selectedRun,
+                    Boolean(selectedRound?.candidate_ref),
+                  )}
+                </strong>
               </span>
               <span>
                 失败模型：
-                <strong>{selectedRun?.failed_models.length ?? 0}</strong>
+                <strong>{failedModelCountLabel(selectedRun)}</strong>
               </span>
             </div>
+            {selectedRun &&
+            !selectedRun.completed_models.length &&
+            Boolean(selectedRound?.candidate_ref) ? (
+              <p className="agent-log-count-note">
+                训练明细已记录在日志中，完整的结构化成功模型计数暂未提供。
+              </p>
+            ) : null}
             {logError ? (
               <div className="studio-alert warning" role="status">
                 {logError}
@@ -954,10 +1058,9 @@ export function AgentRunWorkspace({
             </p>
           </div>
         )}
-      </details>
+        </section>
 
-      <details className="studio-panel agent-technical-details">
-        <summary>高级运行证据：Agent 决策事件</summary>
+        <section className="agent-evidence-section">
         <div className="studio-section-heading">
           <div>
             <span className="studio-kicker">优化策略</span>
@@ -987,10 +1090,15 @@ export function AgentRunWorkspace({
             <p>Agent 正在初始化，决策产生后会自动记录原因和结果。</p>
           </div>
         )}
-      </details>
+        </section>
 
-      <details className="studio-panel agent-technical-details">
-        <summary>预算与技术信息</summary>
+        <section className="agent-evidence-section">
+        <div className="studio-section-heading">
+          <div>
+            <span className="studio-kicker">运行边界</span>
+            <h2>预算与技术信息</h2>
+          </div>
+        </div>
         <div className="run-source-grid">
           <Metric
             label="新一轮启动时间预算"
@@ -1015,6 +1123,8 @@ export function AgentRunWorkspace({
             }
           />
         </div>
+        </section>
+        </div>
       </details>
 
       {terminal && best ? (
@@ -1033,49 +1143,24 @@ export function AgentRunWorkspace({
             </div>
             <CheckCircle2 size={22} />
           </div>
-          <div className="agent-plan-delta agent-pareto-summary">
-            <strong>Pareto / 多候选摘要</strong>
-            {(detail.pareto_summary ?? []).map((item) => (
-              <p key={item.category}>
-                {item.label}：{item.status === "available" && item.model_id ? <><strong>{modelLabel(item.model_id)}</strong>{item.value == null ? "" : ` · ${item.value.toFixed(4)}`}</> : "证据不足，暂无法给出该候选。"} · {item.reason}
-              </p>
-            ))}
-          </div>
-          <div className="final-output-grid">
+          {(detail.pareto_summary ?? []).length ? (
+            <details className="compact-disclosure agent-pareto-summary">
+              <summary>查看 Pareto / 多候选摘要</summary>
+              {(detail.pareto_summary ?? []).map((item) => (
+                <p key={item.category}>
+                  {item.label}：{item.status === "available" && item.model_id ? <><strong>{modelLabel(item.model_id)}</strong>{item.value == null ? "" : ` · ${item.value.toFixed(4)}`}</> : "证据不足，暂无法给出该候选。"} · {item.reason}
+                </p>
+              ))}
+            </details>
+          ) : null}
+          <div className="run-final-actions">
+            <p>运行已完成，当前最佳模型已保留。完整评估、交付物和审计记录请进入结果页查看。</p>
             <button
               className="primary-button"
               onClick={() => navigate("results")}
             >
               <BarChart3 size={17} />
-              模型对比与评估
-            </button>
-            <button
-              className="secondary-button"
-              onClick={() => openDetail("reports")}
-            >
-              <FileText size={17} />
-              详细报告
-            </button>
-            <button
-              className="secondary-button"
-              onClick={() => openDetail("model-package")}
-            >
-              <PackageCheck size={17} />
-              模型交付包与 Python 代码
-            </button>
-            <button
-              className="secondary-button"
-              onClick={() => openDetail("model-package")}
-            >
-              <Code2 size={17} />
-              C/C++ 代码 Preview
-            </button>
-            <button
-              className="secondary-button"
-              onClick={() => openDetail("deployment")}
-            >
-              <RotateCcw size={17} />
-              部署验证
+              查看实验结果
             </button>
           </div>
         </section>
@@ -1102,14 +1187,6 @@ function Metric({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-function objectiveTarget(objective?: {
-  operator: string;
-  target_value: number | null;
-}) {
-  if (!objective || objective.target_value == null) return "持续优化";
-  return `${objective.operator === "<=" ? "≤" : "≥"} ${objective.target_value}`;
-}
-
 function objectiveReached(
   objective: { operator: string; target_value: number | null } | undefined,
   score: number,
@@ -1118,18 +1195,6 @@ function objectiveReached(
   return objective.operator === "<="
     ? score <= objective.target_value
     : score >= objective.target_value;
-}
-
-function objectiveGap(
-  objective: { operator: string; target_value: number | null } | undefined,
-  score: number,
-) {
-  if (objective?.target_value == null) return "未设置目标值";
-  const gap =
-    objective.operator === "<="
-      ? score - objective.target_value
-      : objective.target_value - score;
-  return gap <= 0 ? "已达到" : `还差 ${gap.toFixed(4)}`;
 }
 
 function formatDelta(value: number) {
