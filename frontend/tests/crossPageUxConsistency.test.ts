@@ -26,7 +26,11 @@ const home = readFileSync(new URL("../src/pages/HomePage.tsx", import.meta.url),
 const setup = readFileSync(new URL("../src/pages/FeatureExperimentPage.tsx", import.meta.url), "utf8");
 const history = readFileSync(new URL("../src/pages/ExperimentHistoryPage.tsx", import.meta.url), "utf8");
 const settings = readFileSync(new URL("../src/pages/SettingsPage.tsx", import.meta.url), "utf8");
-const styles = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+const styles = [
+  "../src/styles.css",
+  "../src/styles/acceptance-polish.css",
+  "../src/styles/core-console.css",
+].map((path) => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
 
 test("全部核心页面复用工程控制台展示层且首页保留独立入口层级", () => {
   for (const [name, source] of [

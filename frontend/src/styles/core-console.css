@@ -1,0 +1,119 @@
+/* Shared presentation rhythm for Setup, Plan, Run, Results, History and Settings. */
+.core-console-page {
+  gap: 20px;
+  padding-bottom: 24px;
+}
+
+.core-console-page > :is(.studio-page-header, .page-header) {
+  display: grid;
+  align-items: start;
+  gap: 7px;
+}
+
+.core-console-page > :is(.studio-page-header, .page-header) > :first-child { min-width: 0; }
+
+.core-console-page > :is(.studio-page-header, .page-header) h1 {
+  max-width: 100%;
+  margin: 0;
+  color: var(--ux-text);
+  font-family: inherit;
+  font-size: clamp(30px, 3vw, 38px);
+  font-weight: 780;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  overflow-wrap: break-word;
+}
+
+.core-console-page > :is(.studio-page-header, .page-header) p {
+  max-width: 760px;
+  margin: 0;
+  color: var(--ux-text-muted);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.core-console-page .studio-panel {
+  border-radius: var(--ux-radius);
+  box-shadow: var(--ux-shadow);
+}
+
+.core-console-page :is(.studio-section-heading h2, .studio-panel > h2) {
+  margin: 0;
+  color: var(--ux-text);
+  font-size: 18px;
+  font-weight: 750;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.core-console-page .studio-section-heading p {
+  margin: 4px 0 0;
+  color: var(--ux-text-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.core-console-page :is(.primary-button, .secondary-button, .ghost-button, .link-button, summary) {
+  min-height: 44px;
+  border-radius: 9px;
+}
+.core-console-page.settings-page .studio-actions button { min-height: 44px; }
+
+.core-console-page :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { min-height: 44px; }
+.step-pills .step-pill { min-height: 44px; }
+
+.settings-privacy-panel .studio-alert { display: grid; gap: 4px; }
+.settings-privacy-panel .studio-alert p { margin: 0; }
+.settings-danger-panel { border-color: #efc8c2; background: #fffafa; }
+.settings-danger-panel .danger-button { border-color: #c85c50; color: #a43e34; }
+.settings-danger-panel .danger-button:hover:not(:disabled) { background: #fff0ee; }
+
+.core-console-page .studio-status-pill {
+  min-height: 26px;
+  white-space: nowrap;
+}
+
+.settings-page > .page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.core-console-page > :is(.history-page-header, .experiment-detail-header) {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.core-console-page > :is(.history-page-header, .experiment-detail-header) > :first-child {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.settings-page > .page-header .page-header-action { flex: 0 0 auto; }
+
+.core-console-home .home-hero h1 {
+  color: var(--ux-text);
+  font-family: inherit;
+  font-weight: 780;
+  letter-spacing: -0.025em;
+}
+
+.core-console-home .studio-entry-card {
+  border-radius: var(--ux-radius);
+  box-shadow: var(--ux-shadow);
+}
+
+@media (max-width: 760px) {
+  .core-console-page { gap: 16px; padding-bottom: 16px; }
+  .core-console-page > :is(.studio-page-header, .page-header) { display: grid; gap: 7px; }
+  .core-console-page > :is(.studio-page-header, .page-header) h1 { font-size: 30px; }
+  .core-console-page > :is(.studio-page-header, .page-header) p { font-size: 14px; }
+  .settings-page > .page-header .page-header-action { width: 100%; }
+}
