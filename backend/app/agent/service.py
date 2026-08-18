@@ -313,7 +313,18 @@ class AgentService:
         round_value = round_value.model_copy(update={"status": "running", "executable_plan_id": executable.executable_plan_id, "started_at": now()})
         self.rounds.save(round_value.round_id, round_value)
         before = {item.run_id for item in self.runs.list_runs()}
-        result = start_run(executable.plan, store=self.runs, artifact_store=self.artifacts, plan_id=session.confirmed_plan_id, plan_revision=self._confirmed_plan(session).revision, control_mode=session.authorization.control_mode, execution_mode="agent_optimization", confirmed_at=session.authorization.authorized_at)
+        confirmed_plan = self._confirmed_plan(session)
+        result = start_run(
+            executable.plan,
+            store=self.runs,
+            artifact_store=self.artifacts,
+            plan_id=session.confirmed_plan_id,
+            plan_revision=confirmed_plan.revision,
+            control_mode=session.authorization.control_mode,
+            execution_mode="agent_optimization",
+            confirmed_at=session.authorization.authorized_at,
+            confirmed_plan_snapshot=confirmed_plan,
+        )
         created = [item for item in self.runs.list_runs() if item.run_id not in before]
         if not created: raise AgentServiceError("RUN_RECORD_MISSING", "Run Service未生成运行记录。", 500)
         record = max(created, key=lambda item: item.created_at)

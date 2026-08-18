@@ -47,6 +47,8 @@ def test_multi_round_uses_run_service_boundary_and_stops(tmp_path, monkeypatch) 
     session = service.create_session(request)
 
     def fake_start(plan, store, artifact_store, **kwargs):
+        assert kwargs["confirmed_plan_snapshot"].plan_id == confirmed.plan_id
+        assert kwargs["confirmed_plan_snapshot"].revision == confirmed.revision
         record = store.create_run(experiment_id=plan.experiment_name, experiment_plan_snapshot=plan, experiment_metadata=ExperimentMetadata(dataset_id=plan.dataset_id, task_type=plan.task.task_type, target=plan.target_column, group=plan.group_column, metric=plan.metric.primary, validation=plan.validation.strategy, models=[m.id for m in plan.models.included], search_budget=plan.trial_budget))
         result = make_result(metric=plan.metric.primary, scores=(.80, .79))
         store.set_result(record.run_id, result)

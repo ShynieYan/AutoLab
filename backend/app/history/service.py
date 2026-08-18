@@ -13,6 +13,7 @@ from app.history.schemas import (
     ExperimentHistoryDetail,
     ExperimentHistoryItem,
     ExperimentHistoryResponse,
+    ExperimentDesignSnapshot,
     ExperimentResultComparison,
     HistoryRuleInsight,
     TimelineItem,
@@ -22,8 +23,9 @@ from app.history.schemas import (
     ReproductionComparisonResponse,
     ReproductionPreflightResponse,
 )
+from app.agent.store import AgentRoundStore, AgentSessionStore, default_round_store, default_session_store
 from app.automl.model_registry import UnsupportedModelError, get_model_spec
-from app.setup.confirmation import confirmed_plan_store
+from app.setup.confirmation import ConfirmedPlanStore, PlanConfirmationError, confirmed_plan_store
 from app.setup.dataset_context import load_dataset_summary
 from app.setup.plan_preview import build_plan_preview_v2, resolve_preview_constraints
 from app.setup.rule_review import build_ai_review
@@ -45,9 +47,19 @@ _TIMELINE_STEPS = [
 
 
 class ExperimentHistoryService:
-    def __init__(self, run_store: PersistentRunStore, artifact_store: PersistentEvaluationArtifactStore):
+    def __init__(
+        self,
+        run_store: PersistentRunStore,
+        artifact_store: PersistentEvaluationArtifactStore,
+        session_store: AgentSessionStore = default_session_store,
+        round_store: AgentRoundStore = default_round_store,
+        plan_store: ConfirmedPlanStore = confirmed_plan_store,
+    ):
         self.run_store = run_store
         self.artifact_store = artifact_store
+        self.session_store = session_store
+        self.round_store = round_store
+        self.plan_store = plan_store
 
     def list_history(self, *, query: Optional[str] = None, status: Optional[str] = None,
                      task_type: Optional[str] = None, sort: str = "created_desc",
@@ -71,7 +83,7 @@ class ExperimentHistoryService:
         if record is None:
             return None
         plan = record.experiment_plan_snapshot
-        confirmed = record.confirmed_plan_snapshot
+        confirmed = self._resolve_confirmed_plan(record)
         source_path = Path(plan.source_path) if plan and plan.source_path else None
         evidence = record.reproducibility
         digest = evidence.dataset_sha256 if evidence else (self._file_sha256(source_path) if source_path and source_path.is_file() else None)
@@ -104,6 +116,64 @@ class ExperimentHistoryService:
             model_capability_snapshot=evidence.model_capability_snapshot if evidence else {},
             reproduction_of_run_id=record.reproduction_of_run_id,
         )
+
+    def build_design_snapshot(self, run_id: str) -> Optional[ExperimentDesignSnapshot]:
+        record = self.run_store.get_run(run_id)
+        if record is None:
+            return None
+
+        confirmed = self._resolve_confirmed_plan(record)
+        plan = record.experiment_plan_snapshot or (confirmed.experiment_plan if confirmed else None)
+        limitations: list[str] = []
+        if confirmed is None:
+            limitations.append("该历史实验未保存已确认方案，只能展示现有实验计划，字段来源与锁定信息不完整。")
+        if plan is None:
+            limitations.append("该历史实验未保存实验计划，无法恢复实验设计与详细方案。")
+
+        session = None
+        agent_match = "none"
+        if record.plan_id:
+            sessions = self.session_store.list_plan(record.plan_id)
+            session = next((item for item in sessions if self._session_contains_run(item, run_id)), None)
+            if session is not None:
+                agent_match = "exact_run"
+            elif sessions:
+                session = sessions[0]
+                agent_match = "plan_fallback"
+                limitations.append("未找到精确包含该 Run 的 Agent 会话，当前展示同一确认方案的最近会话作为参考。")
+        if record.execution_mode == "agent_optimization" and session is None:
+            limitations.append("该自动优化实验未保存可关联的 Agent 会话，优化目标、预算和授权范围无法完整恢复。")
+
+        return ExperimentDesignSnapshot(
+            run_id=record.run_id,
+            available=confirmed is not None and plan is not None,
+            status=record.status.value.lower(),
+            plan_id=record.plan_id,
+            plan_revision=record.plan_revision,
+            execution_mode=record.execution_mode,
+            confirmed_plan=confirmed,
+            experiment_plan=plan,
+            agent_session=session,
+            agent_match=agent_match,
+            limitations=limitations,
+        )
+
+    def _resolve_confirmed_plan(self, record: RunRecord):
+        if record.confirmed_plan_snapshot is not None:
+            return record.confirmed_plan_snapshot
+        if not record.plan_id or not record.plan_revision:
+            return None
+        try:
+            return self.plan_store.get(record.plan_id, record.plan_revision).to_confirmed_plan()
+        except (PlanConfirmationError, ValueError):
+            return None
+
+    def _session_contains_run(self, session, run_id: str) -> bool:
+        if session.baseline_ref and session.baseline_ref.run_id == run_id:
+            return True
+        if session.current_best_ref and session.current_best_ref.run_id == run_id:
+            return True
+        return any(item.run_id == run_id for item in self.round_store.list_session(session.session_id))
 
     def reproduction_preflight(self, run_id: str) -> Optional[ReproductionPreflightResponse]:
         record = self.run_store.get_run(run_id)

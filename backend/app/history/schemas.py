@@ -2,7 +2,10 @@ from datetime import datetime
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
+from app.agent.schemas import AgentSession
 from app.delivery.schemas import ComparabilityAssessment
+from app.planner.schemas import ExperimentPlan
+from app.setup.schemas import ConfirmedPlan
 
 
 class ExperimentHistoryItem(BaseModel):
@@ -42,6 +45,22 @@ class TimelineItem(BaseModel):
 class ExperimentHistoryDetail(BaseModel):
     experiment: ExperimentHistoryItem
     timeline: list[TimelineItem]
+
+
+class ExperimentDesignSnapshot(BaseModel):
+    schema_version: Literal["1.0"] = "1.0"
+    run_id: str
+    available: bool
+    read_only: Literal[True] = True
+    status: str
+    plan_id: Optional[str] = None
+    plan_revision: Optional[int] = None
+    execution_mode: Optional[Literal["single_run", "agent_optimization"]] = None
+    confirmed_plan: Optional[ConfirmedPlan] = None
+    experiment_plan: Optional[ExperimentPlan] = None
+    agent_session: Optional[AgentSession] = None
+    agent_match: Literal["exact_run", "plan_fallback", "none"] = "none"
+    limitations: list[str] = Field(default_factory=list)
 
 
 class ComparisonValue(BaseModel):

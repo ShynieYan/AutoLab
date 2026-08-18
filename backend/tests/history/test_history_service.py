@@ -12,6 +12,9 @@ from app.setup.confirmation import ConfirmedPlanStore
 from app.setup.plan_preview import build_plan_preview_v2, resolve_preview_constraints
 from app.setup.plan_store import PersistentConfirmedPlanStore
 from app.setup.schemas import PlanConfirmRequest
+from app.agent.schemas import AgentRound, AgentSession
+from app.agent.store import AgentRoundStore, AgentSessionStore
+from tests.agent.factories import authorization, goal
 
 
 def _confirmed(tmp_path):
@@ -24,11 +27,12 @@ def _confirmed(tmp_path):
     return store.confirm(preview.plan_id, PlanConfirmRequest(revision=1))
 
 
-def _run(run_store, confirmed, score_shift=0.0):
+def _run(run_store, confirmed, score_shift=0.0, execution_mode="single_run"):
     record = run_store.create_run(
         experiment_id=confirmed.experiment_plan.experiment_name,
         plan_id=confirmed.plan_id, plan_revision=confirmed.revision,
         control_mode=confirmed.experiment_control.mode,
+        execution_mode=execution_mode,
         confirmed_at=confirmed.confirmed_at,
         confirmed_plan_snapshot=confirmed,
         experiment_plan_snapshot=confirmed.experiment_plan,
@@ -112,6 +116,104 @@ def test_old_run_without_plan_remains_visible(tmp_path) -> None:
     assert item.experiment_name == "legacy"
     assert item.plan_id is None
     assert item.dataset_id is None
+
+
+def test_design_snapshot_restores_exact_agent_session_for_run(tmp_path) -> None:
+    runs = PersistentRunStore(tmp_path / "runs")
+    artifacts = PersistentEvaluationArtifactStore(tmp_path / "runs")
+    sessions = AgentSessionStore(tmp_path / "agent")
+    rounds = AgentRoundStore(tmp_path / "agent")
+    confirmed = _confirmed(tmp_path)
+    record = _run(runs, confirmed, execution_mode="agent_optimization")
+    agent_goal = goal().model_copy(update={"optimization_template": "deployment"})
+    agent_authorization = authorization(agent_goal).model_copy(update={"confirmed_plan_id": confirmed.plan_id})
+    session = AgentSession(
+        confirmed_plan_id=confirmed.plan_id,
+        goal=agent_goal,
+        authorization=agent_authorization,
+    )
+    sessions.save(session.session_id, session)
+    rounds.save("round-exact", AgentRound(
+        round_id="round-exact",
+        session_id=session.session_id,
+        round_number=1,
+        round_objective="建立基线",
+        run_id=record.run_id,
+    ))
+
+    snapshot = ExperimentHistoryService(runs, artifacts, sessions, rounds).build_design_snapshot(record.run_id)
+
+    assert snapshot.available is True
+    assert snapshot.read_only is True
+    assert snapshot.agent_match == "exact_run"
+    assert snapshot.agent_session.session_id == session.session_id
+    assert snapshot.confirmed_plan.plan_id == confirmed.plan_id
+
+
+def test_design_snapshot_uses_plan_fallback_and_marks_limitation(tmp_path) -> None:
+    runs = PersistentRunStore(tmp_path / "runs")
+    artifacts = PersistentEvaluationArtifactStore(tmp_path / "runs")
+    sessions = AgentSessionStore(tmp_path / "agent")
+    rounds = AgentRoundStore(tmp_path / "agent")
+    confirmed = _confirmed(tmp_path)
+    record = _run(runs, confirmed, execution_mode="agent_optimization")
+    agent_goal = goal()
+    agent_authorization = authorization(agent_goal).model_copy(update={"confirmed_plan_id": confirmed.plan_id})
+    session = AgentSession(confirmed_plan_id=confirmed.plan_id, goal=agent_goal, authorization=agent_authorization)
+    sessions.save(session.session_id, session)
+
+    snapshot = ExperimentHistoryService(runs, artifacts, sessions, rounds).build_design_snapshot(record.run_id)
+
+    assert snapshot.agent_match == "plan_fallback"
+    assert any("最近会话" in item for item in snapshot.limitations)
+
+
+def test_design_snapshot_degrades_for_legacy_run_and_missing_run(tmp_path) -> None:
+    runs = PersistentRunStore(tmp_path / "runs")
+    artifacts = PersistentEvaluationArtifactStore(tmp_path / "runs")
+    service = ExperimentHistoryService(
+        runs,
+        artifacts,
+        AgentSessionStore(tmp_path / "agent"),
+        AgentRoundStore(tmp_path / "agent"),
+    )
+    record = runs.create_run(experiment_id="legacy")
+
+    snapshot = service.build_design_snapshot(record.run_id)
+
+    assert snapshot.available is False
+    assert snapshot.experiment_plan is None
+    assert snapshot.limitations
+    assert service.build_design_snapshot("missing-run") is None
+
+
+def test_design_snapshot_recovers_confirmed_plan_from_persisted_revision(tmp_path) -> None:
+    plans = ConfirmedPlanStore(PersistentConfirmedPlanStore(tmp_path / "plans"))
+    summary, request = make_classification_summary(), make_request("hybrid")
+    preview = plans.register_preview(
+        build_plan_preview_v2(summary, request), request,
+        resolve_preview_constraints(summary, request),
+    )
+    confirmed = plans.confirm(preview.plan_id, PlanConfirmRequest(revision=1))
+    runs = PersistentRunStore(tmp_path / "runs")
+    record = runs.create_run(
+        experiment_id=confirmed.experiment_plan.experiment_name,
+        plan_id=confirmed.plan_id,
+        plan_revision=confirmed.revision,
+        confirmed_at=confirmed.confirmed_at,
+        experiment_plan_snapshot=confirmed.experiment_plan,
+    )
+    artifacts = PersistentEvaluationArtifactStore(tmp_path / "runs")
+    service = ExperimentHistoryService(runs, artifacts, plan_store=plans)
+
+    snapshot = service.build_design_snapshot(record.run_id)
+    manifest = service.build_manifest(record.run_id)
+
+    assert snapshot.available is True
+    assert snapshot.confirmed_plan.plan_id == confirmed.plan_id
+    assert not any("未保存已确认方案" in item for item in snapshot.limitations)
+    assert manifest.field_decisions
+    assert not any("未保存已确认方案" in item for item in manifest.limitations)
 
 
 def test_history_filter_sort_and_pagination_are_backend_owned(tmp_path) -> None:

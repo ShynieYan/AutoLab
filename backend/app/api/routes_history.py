@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
 
 from app.evaluation.store import default_evaluation_artifact_store
-from app.history.schemas import ExperimentComparisonResponse, ExperimentHistoryDetail, ExperimentHistoryResponse, ReproducibilityManifest, HistoricalDraftResponse, ReproductionComparisonResponse, ReproductionPreflightResponse
+from app.history.schemas import ExperimentComparisonResponse, ExperimentDesignSnapshot, ExperimentHistoryDetail, ExperimentHistoryResponse, ReproducibilityManifest, HistoricalDraftResponse, ReproductionComparisonResponse, ReproductionPreflightResponse
 from app.delivery.lineage import LineageService
 from app.delivery.schemas import LineageGraph
 from app.history.service import ExperimentHistoryService
@@ -69,6 +69,14 @@ def list_experiments(
 @router.get("/{run_id}/reproducibility-manifest", response_model=ReproducibilityManifest)
 def get_reproducibility_manifest(run_id: str) -> ReproducibilityManifest:
     response = _service().build_manifest(run_id)
+    if response is None:
+        raise HTTPException(status_code=404, detail="实验记录不存在。")
+    return response
+
+
+@router.get("/{run_id}/design-snapshot", response_model=ExperimentDesignSnapshot)
+def get_experiment_design_snapshot(run_id: str) -> ExperimentDesignSnapshot:
+    response = _service().build_design_snapshot(run_id)
     if response is None:
         raise HTTPException(status_code=404, detail="实验记录不存在。")
     return response
