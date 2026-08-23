@@ -21,7 +21,7 @@ test("Run来源卡片使用确认方案和后端追溯字段", () => {
   } as ConfirmedSetupPlan;
   const source = buildRunProvenance(plan, status);
   assert.equal(source.revision, 3);
-  assert.equal(source.controlMode, "AI辅助设计");
+  assert.equal(source.controlMode, "AutoLab 辅助设计");
   assert.equal(source.target, "outcome");
   assert.deepEqual(source.models, ["随机森林", "逻辑回归"]);
 });

@@ -90,6 +90,11 @@ const sourceLabels: Record<string, string> = {
   "Run Service": "运行服务"
 };
 const levelLabels: Record<string, string> = { low: "低", medium: "中", high: "高", unknown: "暂无信息" };
+const controlModeLabels: Record<string, string> = {
+  ai_auto: "AutoLab 自动设计",
+  hybrid: "AutoLab 辅助设计",
+  expert: "专家配置"
+};
 
 function normalized(value?: string | null) { return value?.trim() ?? ""; }
 function safeLabel(map: Record<string, string>, value?: string | null, fallback = "暂无信息") {
@@ -113,3 +118,4 @@ export function runStatusLabel(value?: string | null) { return safeLabel(statusL
 export function runStageLabel(value?: string | null) { return safeLabel(stageLabels, normalized(value).toLowerCase(), "阶段信息暂不可用"); }
 export function provenanceSourceLabel(value?: string | null) { return safeLabel(sourceLabels, value, "其他来源"); }
 export function capabilityLevelLabel(value?: string | null) { return safeLabel(levelLabels, normalized(value).toLowerCase()); }
+export function controlModeLabel(value?: string | null, fallback = "历史模式未记录") { return safeLabel(controlModeLabels, normalized(value).toLowerCase(), fallback); }

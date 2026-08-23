@@ -1,10 +1,10 @@
 import type { AIReview, ControlMode, DecisionField, FieldDecision, PlanPreviewV2, ReviewRisk } from "../../types/setupV2";
-import { provenanceSourceLabel } from "../presentation/displayLabels.ts";
+import { controlModeLabel, provenanceSourceLabel } from "../presentation/displayLabels.ts";
 
 export const controlModeOptions: Array<{ value: ControlMode; title: string; description: string }> = [
-  { value: "ai_auto", title: "AI自动设计", description: "根据数据特点自动提出实验方案，用户只确认数据语义和必要约束。" },
-  { value: "hybrid", title: "AI辅助设计", description: "用户指定关键参数，其余字段由规则引擎完成设计。" },
-  { value: "expert", title: "专家配置", description: "用户完全控制关键实验参数，缺少配置时不自动补齐。" }
+  { value: "ai_auto", title: controlModeLabel("ai_auto"), description: "根据数据特点自动提出实验方案，用户只确认数据语义和必要约束。" },
+  { value: "hybrid", title: controlModeLabel("hybrid"), description: "用户指定关键参数，其余字段由规则引擎完成设计。" },
+  { value: "expert", title: controlModeLabel("expert"), description: "用户完全控制关键实验参数，缺少配置时不自动补齐。" }
 ];
 
 export const controlModeGuidance: Record<ControlMode, { title: string; description: string }> = {

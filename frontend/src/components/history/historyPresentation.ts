@@ -1,14 +1,11 @@
 import type { ExperimentComparisonResponse, ExperimentHistoryItem, ExperimentTimelineItem } from "../../types/p0";
-import { provenanceSourceLabel, runStatusLabel } from "../presentation/displayLabels.ts";
+import { controlModeLabel as sharedControlModeLabel, provenanceSourceLabel, runStatusLabel } from "../presentation/displayLabels.ts";
 
 export function historyStatusLabel(status: string) {
   return runStatusLabel(status);
 }
 export function controlModeLabel(mode: ExperimentHistoryItem["control_mode"]) {
-  if (mode === "ai_auto") return "AI自动设计";
-  if (mode === "hybrid") return "AI辅助设计";
-  if (mode === "expert") return "专家配置";
-  return "历史模式未记录";
+  return sharedControlModeLabel(mode);
 }
 export function formatHistoryValue(value: unknown): string {
   if (value == null || value === "") return "未记录";

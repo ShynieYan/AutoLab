@@ -25,10 +25,10 @@ test("P2 页面保留安全边界、实验报告和交付能力", () => {
   assert.match(settings,/不能修改目标字段/);
   assert.match(settings,/fallbackNotice/);
   assert.doesNotMatch(settings,/LLM 不可用，已回退规则模式/);
-  assert.match(detail,/请先创建模型交付包，再生成部署代码 Preview/);
+  assert.match(detail,/请先创建模型交付包，再生成部署代码预览（Preview）/);
   assert.match(detail,/SHA-256/);
   assert.match(detail,/限制说明/);
   assert.match(detail,/报告由后端实验事实生成/);
   assert.match(detail,/历史报告/);
-  assert.match(detail,/历史部署代码 Preview/);
+  assert.match(detail,/历史部署代码预览（Preview）/);
 });

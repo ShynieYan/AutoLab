@@ -1,6 +1,6 @@
 # AutoLab
 
-AutoLab 是纯本地运行的结构化表格医疗算法验证与部署就绪工作台。当前包含 P1.7 实验交付主链和 P2 Alpha-1 智能辅助交付能力，支持数据分析、版本化实验方案、真实 AutoML、Evaluation Artifact、Results、History、规则型 Agent、实验复现、模型交付、算法报告与部署代码 Preview。
+AutoLab 0.1.0 是纯本地运行的结构化表格医疗算法验证与部署就绪工作台，支持数据分析、版本化实验方案、真实 AutoML、模型评估、实验结果、实验历史、受控 Agent、实验复现、模型交付、算法报告与部署代码预览（Preview）。
 
 ## 当前边界
 
@@ -8,7 +8,7 @@ AutoLab 是纯本地运行的结构化表格医疗算法验证与部署就绪工
 - 支持 K-Fold、Stratified K-Fold、Group K-Fold 等已注册验证能力。
 - Agent 仍为受控规则引擎；可选 LLM 只生成解释、报告和建议草稿，不能修改方案或启动实验。
 - LLM 安全网关不发送原始数据行、患者标识、工作区文件内容、本地路径或 API Key。
-- P2 Alpha-1 仅生成 Python 示例与 C 接口 Preview，不生成生产级 C/C++、ONNX、TFLite，也不宣称目标设备 RAM/延迟实测。
+- 部署代码预览（Preview）仅生成 Python 示例与 C 接口草案，不生成生产级 C/C++、ONNX、TFLite，也不宣称目标设备 RAM/延迟实测。
 - 后端当前同步执行，不提供 Trial/Fold 实时事件流。
 
 ## 启动

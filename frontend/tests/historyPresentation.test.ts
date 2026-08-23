@@ -5,7 +5,7 @@ import type { ExperimentComparisonResponse } from "../src/types/p0.ts";
 
 test("实验历史展示中文状态、控制模式和真实时间线降级", () => {
   assert.equal(historyStatusLabel("completed"), "已完成");
-  assert.equal(controlModeLabel("hybrid"), "AI辅助设计");
+  assert.equal(controlModeLabel("hybrid"), "AutoLab 辅助设计");
   const timeline = recordedTimeline([
     { code: "data_reviewed", label: "数据分析完成", status: "unavailable", occurred_at: null, source: null },
     { code: "run_started", label: "实验启动", status: "recorded", occurred_at: "2026-07-20T10:00:00Z", source: "Run Service" }

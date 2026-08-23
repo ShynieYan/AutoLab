@@ -29,17 +29,17 @@ test("disabled delivery actions expose a reason", () => {
   assert.match(results, /disabled=\{busy \|\| !packageValid\}/);
   assert.match(results, /title=\{packageValid \? "下载受控 ZIP 模型交付包" : blockedReason\}/);
   assert.match(results, /title=\{packageValid \? "运行模型包完整性和本地主机验证" : blockedReason\}/);
-  assert.match(results, /title=\{!packageValid \? blockedReason : "请先生成部署代码 Preview"\}/);
+  assert.match(results, /title=\{!packageValid \? blockedReason : "请先生成部署代码预览（Preview）"\}/);
 });
 
 test("deployment validation and Preview state their safety boundaries", () => {
   assert.match(results, /当前部署验证仅代表模型包完整性和本地主机验证，不代表目标医疗设备验证通过，也不代表可以直接量产/);
   assert.match(results, /本地主机推理耗时 P50/);
   assert.match(results, /不支持 \/ 证据不足/);
-  assert.match(results, /部署代码 Preview 是帮助理解模型输入输出和接入方式的草案，不是生产级 C\/C\+\+ 代码，未经过目标设备编译和验证/);
+  assert.match(results, /部署代码预览（Preview）是帮助理解模型输入输出和接入方式的草案，不是生产级 C\/C\+\+ 代码，未经过目标设备编译和验证/);
   assert.match(results, /参考调用示例/);
   assert.match(results, /接口草案/);
-  assert.match(results, /下载 Preview 包/);
+  assert.match(results, /下载代码预览包/);
 });
 
 test("technical package evidence is collapsed by default", () => {

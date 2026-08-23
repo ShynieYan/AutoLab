@@ -16,7 +16,7 @@ const source: ExperimentSourceSummary = {
 };
 
 test("Results实验来源卡完整展示Confirmed Plan字段", () => {
-  assert.equal(experimentControlModeLabel(source.control_mode), "AI辅助设计");
+  assert.equal(experimentControlModeLabel(source.control_mode), "AutoLab 辅助设计");
   const rows = experimentSourceRows(source);
   assert.equal(rows.find((item) => item.label === "目标变量")?.value, "outcome");
   assert.equal(rows.find((item) => item.label === "模型范围")?.value, "随机森林、逻辑回归");

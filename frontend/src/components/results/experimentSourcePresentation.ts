@@ -1,7 +1,8 @@
 import type { ExperimentSourceSummary } from "../../types/p0";
+import { controlModeLabel } from "../presentation/displayLabels.ts";
 
 export function experimentControlModeLabel(mode: ExperimentSourceSummary["control_mode"]) {
-  return mode === "ai_auto" ? "AI自动设计" : mode === "hybrid" ? "AI辅助设计" : "专家配置";
+  return controlModeLabel(mode);
 }
 
 export function experimentSourceRows(source: ExperimentSourceSummary) {

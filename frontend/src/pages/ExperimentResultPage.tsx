@@ -189,11 +189,11 @@ function ConclusionTab({ analysis, result, metric, modelNames, presentation, age
       <section className="insight-section"><h3>主要风险</h3>{warnings.length ? <ul className="insight-list warning-list">{warnings.slice(0, 3).map((item) => <li key={item.code}><AlertTriangle size={16}/><span>{item.message}</span></li>)}</ul> : <p className="insight-empty">当前分析未识别到需要优先处理的风险。</p>}</section>
     </ResultSummaryPanel>
     <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">本次结果的比较口径</span><h2>简版实验口径</h2></div></div><div className="studio-metric-strip">
-      <Metric label="Dataset" value={presentation?.dataset_name ?? presentation?.dataset_id ?? missingLabel}/>
-      <Metric label="Target" value={presentation?.target ?? missingLabel}/>
-      <Metric label="Group" value={presentation?.group ?? "未设置"}/>
-      <Metric label="Metric" value={metricLabel(presentation?.metric)}/>
-      <Metric label="Validation" value={validationLabel(presentation?.validation)}/>
+      <Metric label="数据集" value={presentation?.dataset_name ?? presentation?.dataset_id ?? missingLabel}/>
+      <Metric label="目标变量" value={presentation?.target ?? missingLabel}/>
+      <Metric label="分组字段" value={presentation?.group ?? "未设置"}/>
+      <Metric label="评价指标" value={metricLabel(presentation?.metric)}/>
+      <Metric label="验证策略" value={validationLabel(presentation?.validation)}/>
       <Metric label="实际模型范围" value={result.ranking.map((item) => modelLabel(item.model_id, modelNames)).join("、") || "无成功模型"}/>
       <Metric label="Trial / Round" value={agentContext ? `${agentContext.session.budget_consumption.trials_used} Trial / ${agentContext.session.budget_consumption.rounds_used} Round` : searchBudgetLabel(presentation?.search_budget)}/>
       <Metric label="资源约束" value={resourceSummary(presentation?.resource_constraints)}/>
@@ -303,11 +303,11 @@ function DeliveryTab({ result, runId: _runId, report, modelExport, packageManife
       {deployment ? <div className="studio-metric-strip"><Metric label="模型文件大小参考" value={measurementLabel(deployment.flash)}/><Metric label="本地主机推理耗时 P50" value={deployment.host_inference.latency_ms_p50 == null ? "证据不足" : `${deployment.host_inference.latency_ms_p50.toFixed(3)} ms`}/><Metric label="RAM" value={measurementLabel(deployment.ram)}/><Metric label="目标设备" value="目标设备待验证"/></div> : null}
     </section>
     <section className="studio-panel delivery-step-card">
-      <div className="studio-section-heading"><div><span className="studio-kicker">交付物 4 · Preview</span><h2>部署代码 Preview</h2><p>生成参考调用示例和接口草案，帮助工程团队理解接入方式。</p></div><span className="studio-status-pill">{codePreview ? "已生成" : "未生成"}</span></div>
-      <div className="studio-alert warning">部署代码 Preview 是帮助理解模型输入输出和接入方式的草案，不是生产级 C/C++ 代码，未经过目标设备编译和验证。</div>
-      <div className="studio-metric-strip"><Metric label="Python" value="参考调用示例"/><Metric label="C/C++" value="接口草案"/><Metric label="ZIP" value="Preview 包"/></div>
+      <div className="studio-section-heading"><div><span className="studio-kicker">交付物 4 · 代码预览</span><h2>部署代码预览（Preview）</h2><p>生成参考调用示例和接口草案，帮助工程团队理解接入方式。</p></div><span className="studio-status-pill">{codePreview ? "已生成" : "未生成"}</span></div>
+      <div className="studio-alert warning">部署代码预览（Preview）是帮助理解模型输入输出和接入方式的草案，不是生产级 C/C++ 代码，未经过目标设备编译和验证。</div>
+      <div className="studio-metric-strip"><Metric label="Python" value="参考调用示例"/><Metric label="C/C++" value="接口草案"/><Metric label="ZIP" value="代码预览包"/></div>
       <p className="studio-note">{previewGuidance}</p>
-      <div className="studio-actions"><button className="primary-button" disabled={busy || !packageValid} title={packageValid ? "生成参考调用示例和 C/C++ 接口草案" : blockedReason} onClick={() => void onPreview()}>生成 Python + C/C++ Preview</button>{codePreview && packageValid ? <a className="secondary-button" href={`/api/code-previews/${encodeURIComponent(codePreview.preview_id)}/download`}>下载 Preview 包</a> : <button className="secondary-button" disabled title={!packageValid ? blockedReason : "请先生成部署代码 Preview"}>下载 Preview 包</button>}</div>
+      <div className="studio-actions"><button className="primary-button" disabled={busy || !packageValid} title={packageValid ? "生成参考调用示例和 C/C++ 接口草案" : blockedReason} onClick={() => void onPreview()}>生成部署代码预览</button>{codePreview && packageValid ? <a className="secondary-button" href={`/api/code-previews/${encodeURIComponent(codePreview.preview_id)}/download`}>下载代码预览包</a> : <button className="secondary-button" disabled title={!packageValid ? blockedReason : "请先生成部署代码预览（Preview）"}>下载代码预览包</button>}</div>
     </section>
   </div>;
 }

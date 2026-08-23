@@ -1,9 +1,9 @@
 import type { ExperimentRunStatus } from "../../types/p0";
 import type { ConfirmedSetupPlan } from "../../types/setupV2";
-import { metricLabel, searchBudgetLabel, validationLabel } from "../presentation/displayLabels.ts";
+import { controlModeLabel as sharedControlModeLabel, metricLabel, searchBudgetLabel, validationLabel } from "../presentation/displayLabels.ts";
 
 export function controlModeLabel(mode: ExperimentRunStatus["control_mode"] | undefined) {
-  return mode === "ai_auto" ? "AI自动设计" : mode === "hybrid" ? "AI辅助设计" : mode === "expert" ? "专家配置" : "历史方案";
+  return sharedControlModeLabel(mode, "历史方案");
 }
 
 export function buildRunProvenance(plan: ConfirmedSetupPlan | null, status: ExperimentRunStatus) {

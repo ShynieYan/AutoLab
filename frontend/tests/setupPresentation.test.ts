@@ -38,7 +38,7 @@ test("字段来源使用中文用户视角展示", () => {
 });
 
 test("三种实验控制方式均提供中文解释", () => {
-  assert.deepEqual(controlModeOptions.map((item) => item.title), ["AI自动设计", "AI辅助设计", "专家配置"]);
+  assert.deepEqual(controlModeOptions.map((item) => item.title), ["AutoLab 自动设计", "AutoLab 辅助设计", "专家配置"]);
   assert.ok(controlModeOptions.every((item) => item.description.length > 10));
 });
 
