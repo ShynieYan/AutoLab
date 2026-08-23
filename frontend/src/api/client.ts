@@ -232,17 +232,6 @@ type RunRecordResponse = {
   confirmed_at?: string | null;
 };
 
-export async function startRun(experimentPlan: ExperimentPlan, datasetSummary?: DatasetSummary | null): Promise<ExperimentRunStatus> {
-  const response = await parseJson<RunStartResponse>(
-    await fetch("/api/run/start", {
-      method: "POST",
-      headers: jsonHeaders,
-      body: JSON.stringify({ experiment_plan: experimentPlan, dataset_summary: datasetSummary ?? undefined })
-    })
-  );
-  return normalizeRunStart(response);
-}
-
 export async function startConfirmedPlanRun(confirmedPlanId: string): Promise<ExperimentRunStatus> {
   const response = await parseJson<RunStartResponse>(
     await fetch("/api/run/start", {

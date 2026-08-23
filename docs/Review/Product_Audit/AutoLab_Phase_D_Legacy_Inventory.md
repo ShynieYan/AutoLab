@@ -1,20 +1,18 @@
-# AutoLab Phase D 遗留入口与兼容代码清查
+# AutoLab Phase D 遗留入口与兼容代码清查（Phase E 已处置）
 
 ## 结论
 
-Phase D 仅完成产品命名和版本表达收口，不删除路由、客户端适配器或后端能力。以下候选均需在核心主链再次冻结并确认无外部深链后，才能进入 Phase E 删除。
+Phase E 已根据生产引用、内部导航、测试合同和历史深链完成前端孤立代码清理。后端能力、协议与可恢复主链未改变。
 
-## Phase E 候选
+## Phase E 处置结果
 
-| 候选 | 当前调用证据 | Phase D 处置 | Phase E 前置检查 |
+| 候选 | 核查结果 | Phase E 处置 | 保留边界 |
 | --- | --- | --- | --- |
-| `AgentExperimentPage` | App 无导入和路由；现主链使用 `AgentRunWorkspace` | 保留文件 | 检查外部文档、测试和历史深链 |
-| 时间序列占位页 | 仅由内部 `PageKey` 和 App switch 引用，无可见入口 | 保留兼容路由 | 确认无外部调用后连同 PageKey 清理 |
-| 数据集库占位页 | 仅由内部 `PageKey` 和 App switch 引用，无可见入口 | 保留兼容路由 | 确认无外部调用后连同 PageKey 清理 |
-| `ControlModeSelector` | 无生产组件引用，测试只验证主流程未使用 | 保留文件 | 检查历史草稿和插件引用 |
-| `startRun(plan)` 客户端适配器 | 前端无调用；主链使用 `startConfirmedPlanRun` | 保留接口 | 确认无第三方调用和旧构建依赖 |
-| `OptimizationAdvisorCard` | 无生产页面引用 | 保留组件与规则类型 | 保留后端 Optimization 能力，仅评估删除孤立展示组件 |
-| `LLMOptimizationProposalCard` | 无生产页面引用；Suggestion 仍用于 Results 审计证据 | 保留组件、API 和类型 | 不得删除 Suggestion 历史读取和审计链 |
+| `AgentExperimentPage` | 无 App 路由、导入或测试调用 | 已删除 | Agent Run 继续使用 `AgentRunWorkspace` |
+| 时间序列与数据集库占位页 | 只有不可达 `PageKey` 与 App switch | 页面、导入、switch 与 PageKey 已删除 | 未新增替代路由，现有 URL 解析不变 |
+| `ControlModeSelector` | 无生产组件引用 | 已删除 | 控制模式协议值与现有设置流程不变 |
+| `startRun(plan)` 客户端适配器 | 无前端调用，主链使用 `startConfirmedPlanRun` | 已删除 | 后端 `/api/run/start` 与确认方案启动保持不变 |
+| Advisor/Proposal 孤立展示 | 无生产页面引用；旧详情入口已隐藏 | 独立组件、未渲染面板与孤立样式已删除 | Suggestion/Intelligence API、类型、审计读取和后端能力保留 |
 
 ## 保留边界
 
@@ -22,3 +20,8 @@ Phase D 仅完成产品命名和版本表达收口，不删除路由、客户端
 - Deployment Code Preview 是安全能力边界，继续保留 Preview 标识和非生产说明。
 - `/health.phase = P1.7` 暂作为兼容字段保留；未来修改需单独设计 API 版本迁移。
 - Agent、Lineage、报告、模型包、部署验证、Advisor、Suggestion 和 Workspace 后端能力均不属于本轮删除范围。
+
+## 后续迁移项
+
+- `/health.phase = P1.7` 只可在单独的 API 版本迁移中调整响应字段或取值。
+- 如未来恢复 Advisor/Intelligence 产品入口，应基于当前四区详情与 Results 四 Tab 重新设计，不恢复已删除的孤立展示实现。
