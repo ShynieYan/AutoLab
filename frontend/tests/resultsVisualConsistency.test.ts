@@ -50,3 +50,10 @@ test("Results 高级证据保持折叠且小屏布局不横向溢出", () => {
     /@media \(max-width: 620px\)[\s\S]*\.results-tabs \{[\s\S]*grid-template-columns: repeat\(2/,
   );
 });
+
+test("模型详细评估随详情展开自动加载且不显示冗余加载按钮", () => {
+  assert.doesNotMatch(evaluation, />加载详细评估<\/button>/);
+  assert.match(page, /onToggle=\{\(event\) => \{ if \(event\.currentTarget\.open/);
+  assert.match(page, /workflowStore\.loadEvaluationArtifact\(runId, row\.model_id\)/);
+  assert.match(evaluation, />重试<\/button>/);
+});

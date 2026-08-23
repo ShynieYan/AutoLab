@@ -16,7 +16,7 @@ export function ModelEvaluationPanel({ modelId, summary, response, loading, erro
   const metrics = selectDisplayMetrics(taskType, scalarMetrics);
   const warnings = artifact?.warnings ?? summary?.warning_codes.map((code) => ({ code })) ?? [];
   return <section className="model-evaluation-panel" aria-label={`${modelId} 详细评估`}>
-    <div className="model-evaluation-heading"><div><span className="studio-kicker">模型评估</span><h4>{formatTaskType(taskType)}基础评估</h4></div>{!response && !loading && !error ? <button className="secondary-button compact" type="button" onClick={onLoad}>加载详细评估</button> : null}</div>
+    <div className="model-evaluation-heading"><div><span className="studio-kicker">模型评估</span><h4>{formatTaskType(taskType)}基础评估</h4></div></div>
     {loading ? <p className="evaluation-inline-state"><RefreshCcw size={15} className="spin"/> 正在加载该模型的详细评估…</p> : null}
     {error ? <div className="studio-alert danger">{error}<button className="text-button" type="button" onClick={onLoad}>重试</button></div> : null}
     {response && !response.available ? <p className="evaluation-inline-state">该模型的详细评估不可用，基础指标和试验信息仍可查看。</p> : null}
