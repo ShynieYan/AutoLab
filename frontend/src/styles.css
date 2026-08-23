@@ -5215,23 +5215,6 @@ code {
 .history-insights article { margin-top: 10px; padding: 14px 16px; border-left: 3px solid #18a0a8; border-radius: 0 12px 12px 0; background: #f7fafb; }
 .history-insights article p { margin: 0 0 6px; }
 .history-insights article small { color: #64748b; }
-.optimization-advisor { border-color: #cfe7e9; background: linear-gradient(145deg, #ffffff, #f5fbfb); }
-.advisor-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
-.advisor-item { padding: 18px; border: 1px solid #dbe7ea; border-radius: 16px; background: #fff; }
-.advisor-item.important { border-left: 4px solid #dc6b2f; }
-.advisor-item.warning { border-left: 4px solid #d9a514; }
-.advisor-item.info { border-left: 4px solid #18a0a8; }
-.advisor-title { display: flex; gap: 10px; align-items: flex-start; }
-.advisor-title div { display: flex; flex: 1; justify-content: space-between; gap: 10px; }
-.advisor-title span { color: #64748b; font-size: 12px; font-weight: 800; }
-.advisor-evidence { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0; }
-.advisor-evidence b { width: 100%; }
-.advisor-evidence code { padding: 4px 8px; border-radius: 8px; background: #f1f5f9; font-size: 12px; }
-.advisor-action { padding: 12px; border-radius: 12px; background: #f7fafb; }
-.advisor-action p { margin: 5px 0 0; }
-.advisor-item > small { display: block; margin-top: 12px; color: #64748b; }
-.advisor-empty { display: flex; gap: 12px; align-items: center; margin-top: 18px; padding: 18px; border: 1px dashed #bfd6da; border-radius: 14px; color: #475569; }
-.advisor-empty p { margin: 4px 0 0; }
 .optimization-count { display: inline-block; margin-top: 5px; padding: 3px 7px; border-radius: 999px; background: #fff3e8; color: #b45309; font-size: 11px; font-weight: 900; }
 .agent-page { gap: 20px; }
 .agent-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
@@ -5349,7 +5332,6 @@ code {
 }
 
 @media (max-width: 760px) {
-  .advisor-list { grid-template-columns: 1fr; }
   .agent-form-grid,
   .permission-panel { grid-template-columns: 1fr; }
   .experiment-timeline { grid-template-columns: 1fr; }
@@ -5412,11 +5394,6 @@ code {
 .export-record { display:grid; grid-template-columns:1fr auto; gap:8px 16px; padding:15px 0; border-bottom:1px solid #e4edf2; }
 .export-record p { margin:4px 0; color:#64748b; }
 .export-record code { grid-column:1/-1; overflow-wrap:anywhere; }
-.intelligence-columns { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
-.intelligence-statement { display:grid; gap:7px; margin:12px 0; padding:13px; border-left:3px solid #2ba9ae; background:#f6fbfc; }
-.intelligence-statement.warning { border-color:#e7a33d; background:#fffaf0; }
-.intelligence-statement.critical { border-color:#d45b5b; background:#fff5f5; }
-.intelligence-statement small { color:#718096; overflow-wrap:anywhere; }
 .audit-timeline { display:grid; gap:9px; margin-top:18px; }
 .audit-timeline article { grid-template-columns:auto 1fr; }
 .audit-timeline small { display:block; color:#718096; margin-top:4px; }
@@ -5441,7 +5418,7 @@ code {
 .studio-alert.success { border-color:#b9e8d8; background:#effbf6; color:#146b5b; }
 .studio-alert { display:flex; align-items:flex-start; gap:9px; }
 
-@media (max-width:1100px) { .detail-fact-grid,.asset-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }.intelligence-columns { grid-template-columns:1fr; } }
+@media (max-width:1100px) { .detail-fact-grid,.asset-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:720px) { .experiment-detail-header { align-items:flex-start; flex-direction:column; }.experiment-detail-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); }.experiment-detail-tabs button { min-width:0; padding:10px 4px; font-size:13px; }.detail-fact-grid,.asset-status-grid { grid-template-columns:1fr; }.evidence-row { grid-template-columns:1fr; gap:5px; }.history-row-actions { flex-direction:column; align-items:flex-start; } }
 
 /* Frontend UX Polish Phase 2: restrained, data-first application surfaces. */

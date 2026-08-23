@@ -2,15 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-test("Results 隐藏手动 LLM Proposal 主入口但保留协议组件", () => {
+test("Results 隐藏手动 LLM Proposal 主入口", () => {
   const page = readFileSync(new URL("../src/pages/ExperimentResultPage.tsx", import.meta.url), "utf8");
-  const card = readFileSync(new URL("../src/components/results/LLMOptimizationProposalCard.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(page, /LLMOptimizationProposalCard/);
   assert.doesNotMatch(page, /生成 LLM 优化建议/);
   assert.doesNotMatch(page, /LLM 优化建议 · 实验性/);
-  assert.match(card, /OptimizationProposal V1/);
-  assert.match(card, /Policy Gate/);
-  assert.match(card, /下载 Proposal JSON/);
 });
 
 test("候选草稿后端客户端能力仍保留且不调用 Run 或 Agent", () => {
