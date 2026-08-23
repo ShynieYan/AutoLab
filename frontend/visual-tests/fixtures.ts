@@ -395,6 +395,31 @@ export const historyFixture = {
   page_size: 20,
 };
 
+export const comparisonFixture = {
+  experiment_a: historyFixture.items[0],
+  experiment_b: historyFixture.items[1],
+  design_comparison: [
+    { field: "metric", label: "评价指标", experiment_a: "macro_f1", experiment_b: "rmse", changed: true, source: "Confirmed Plan" },
+    { field: "validation", label: "验证策略", experiment_a: "stratified_k_fold", experiment_b: "k_fold", changed: true, source: "Confirmed Plan" },
+    { field: "models", label: "模型范围", experiment_a: ["random_forest", "logistic_regression"], experiment_b: ["ridge", "random_forest_regressor"], changed: true, source: "Confirmed Plan" },
+    { field: "control_mode", label: "实验控制模式", experiment_a: "hybrid", experiment_b: "hybrid", changed: false, source: "Run Record" },
+  ],
+  result_comparison: {
+    best_model_a: "random_forest", best_model_b: "ridge", best_score_a: 0.8421, best_score_b: 0.2629,
+    metric_a: "macro_f1", metric_b: "rmse", score_delta: null, directly_comparable: false,
+    cv_std_a: 0.03, cv_std_b: 0.02, evaluation_metrics_a: {}, evaluation_metrics_b: {}, ranking_a: [], ranking_b: [], warning_codes_a: [], warning_codes_b: [],
+  },
+  insights: [
+    { code: "DESIGN_CHANGED", message: "两个实验的评价指标、验证策略和模型范围不同。", source: "Experiment History" },
+    { code: "METRIC_NOT_COMPARABLE", message: "两个实验的评价指标不同，最佳分数不适合直接比较。", source: "Experiment History" },
+  ],
+  comparability: {
+    schema_version: "1.0", run_a: historyFixture.items[0].run_id, run_b: historyFixture.items[1].run_id,
+    status: "not_comparable", checks: { task: false, dataset_hash: false, target: true, feature_schema: false, metric: false, metric_direction: false, validation: false, split: false, evaluation: true },
+    reasons: ["任务类型不同或缺失", "数据内容指纹不同或缺失", "评价指标不同或缺失", "验证策略不同或缺失"],
+  },
+};
+
 export const navigationFixture = { total: historyNames.length, running: 0, completed: historyNames.length, failed: 0, agent: 3, model_packages: 2, reproductions: 0, deployment_validations: 0 };
 
 export const historyDetailFixture = {

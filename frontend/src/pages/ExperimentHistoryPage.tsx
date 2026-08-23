@@ -6,6 +6,7 @@ import { compareExperiments, getExperimentHistory } from "../api/client";
 import type { ExperimentDetailTab } from "./ExperimentDetailPage";
 import type { ExperimentComparisonResponse, ExperimentHistoryItem } from "../types/p0";
 import { FeedbackState } from "../components/feedback/FeedbackState";
+import { comparisonCheckRows, comparisonDelta, comparisonPresentation, comparisonRows, comparisonScore } from "../components/history/historyPresentation";
 
 type Props = { navigate: (page: PageKey) => void; openExperiment: (runId: string, tab?: ExperimentDetailTab) => void };
 
@@ -54,7 +55,7 @@ export function ExperimentHistoryPage({ openExperiment }: Props) {
     setPage(1);
   }
 
-  function toggle(runId: string) { setSelected((current) => current.includes(runId) ? current.filter((item) => item !== runId) : current.length < 2 ? [...current, runId] : [current[1], runId]); }
+  function toggle(runId: string) { setComparison(null); setSelected((current) => current.includes(runId) ? current.filter((item) => item !== runId) : current.length < 2 ? [...current, runId] : [current[1], runId]); }
   async function compare() {
     if (selected.length !== 2) return;
     setError(null);
@@ -85,7 +86,7 @@ export function ExperimentHistoryPage({ openExperiment }: Props) {
       </tr>)}</tbody></table></div> : <FeedbackState className="history-empty" title={view.emptyTitle} description={view.emptyDescription} />}
       <div className="pagination"><button className="secondary-button" disabled={page <= 1} onClick={() => void load(page - 1)}>上一页</button><span>{page} / {pageCount}</span><button className="secondary-button" disabled={page >= pageCount} onClick={() => void load(page + 1)}>下一页</button></div>
     </section>
-    {comparison ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">可比性优先</span><h2>实验对比</h2></div><span className="studio-status-pill">{comparison.comparability?.status ?? (comparison.result_comparison.directly_comparable ? "comparable" : "not comparable")}</span></div>{comparison.comparability?.reasons.map((reason) => <p className="studio-note" key={reason}>{reason}</p>)}<div className="detail-fact-grid"><Fact label={comparison.experiment_a.experiment_name} value={comparison.result_comparison.best_score_a ?? "-"} /><Fact label={comparison.experiment_b.experiment_name} value={comparison.result_comparison.best_score_b ?? "-"} /><Fact label="差值" value={comparison.result_comparison.directly_comparable ? comparison.result_comparison.score_delta ?? "-" : "不可直接比较"} /></div></section> : null}
+    {comparison ? <ComparisonPanel comparison={comparison} /> : null}
   </div>;
 }
 
@@ -135,7 +136,24 @@ function getHistoryView(status: string) {
 }
 
 function Status({ value }: { value: string }) { const key = value.toLowerCase(); return <span className={`experiment-status ${key}`}>{({ completed: "已完成", running: "进行中", queued: "等待中", failed: "失败" } as Record<string, string>)[key] ?? value}</span>; }
-function Fact({ label, value }: { label: string; value: string | number }) { return <div className="detail-fact"><span>{label}</span><strong>{value}</strong></div>; }
+function ComparisonPanel({ comparison }: { comparison: ExperimentComparisonResponse }) {
+  const presentation = comparisonPresentation(comparison);
+  const checks = comparisonCheckRows(comparison);
+  const rows = comparisonRows(comparison);
+  return <section className="studio-panel experiment-comparison" aria-labelledby="experiment-comparison-title">
+    <div className="studio-section-heading"><div><span className="studio-kicker">可比性优先</span><h2 id="experiment-comparison-title">实验对比</h2><p>先确认实验口径是否一致，再查看结果差异。</p></div><span className={`comparison-status ${presentation.tone}`}>{presentation.label}</span></div>
+    <div className={`comparison-summary ${presentation.tone}`} role="status"><strong>{presentation.label}</strong><p>{presentation.summary}</p></div>
+    {comparison.comparability?.reasons.length ? <div className="comparison-reasons"><h3>影响直接比较的原因</h3><ul>{comparison.comparability.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></div> : null}
+    {checks.length ? <div className="comparison-checks" aria-label="可比性检查">{checks.map((check) => <div className={check.matched ? "matched" : "mismatched"} key={check.key}><span>{check.label}</span><strong>{check.result}</strong></div>)}</div> : null}
+    <div className="comparison-result-grid">
+      <article><span>实验 A</span><h3 title={comparison.experiment_a.experiment_name}>{comparison.experiment_a.experiment_name}</h3><dl><div><dt>主指标</dt><dd>{comparison.result_comparison.metric_a ?? "未记录"}</dd></div><div><dt>最佳分数</dt><dd>{comparisonScore(comparison.result_comparison.best_score_a)}</dd></div><div><dt>最佳模型</dt><dd>{comparison.experiment_a.best_model_display_name ?? comparison.result_comparison.best_model_a ?? "未记录"}</dd></div></dl></article>
+      <article><span>实验 B</span><h3 title={comparison.experiment_b.experiment_name}>{comparison.experiment_b.experiment_name}</h3><dl><div><dt>主指标</dt><dd>{comparison.result_comparison.metric_b ?? "未记录"}</dd></div><div><dt>最佳分数</dt><dd>{comparisonScore(comparison.result_comparison.best_score_b)}</dd></div><div><dt>最佳模型</dt><dd>{comparison.experiment_b.best_model_display_name ?? comparison.result_comparison.best_model_b ?? "未记录"}</dd></div></dl></article>
+      <aside><span>B − A 主指标差值</span><strong>{comparisonDelta(comparison)}</strong><small>{comparison.result_comparison.directly_comparable ? "仅表示数值变化，不单独证明配置导致差异。" : "口径一致前不展示分数差值。"}</small></aside>
+    </div>
+    {rows.length ? <div className="comparison-design"><h3>实验设置差异</h3><div className="table-wrap"><table><thead><tr><th>设置项</th><th>实验 A</th><th>实验 B</th><th>结论</th></tr></thead><tbody>{rows.map((row) => <tr className={row.changed ? "changed" : ""} key={row.label}><th scope="row">{row.label}<small>{row.source}</small></th><td>{row.valueA}</td><td>{row.valueB}</td><td><span className={`comparison-row-status ${row.changed ? "changed" : "same"}`}>{row.changed ? "有差异" : "一致"}</span></td></tr>)}</tbody></table></div></div> : null}
+    {comparison.insights.length ? <details className="comparison-insights"><summary>查看比较说明与限制（{comparison.insights.length}）</summary><ul>{comparison.insights.map((insight) => <li key={insight.code}>{insight.message}</li>)}</ul></details> : null}
+  </section>;
+}
 function HistorySkeleton() { return <div className="history-skeleton" aria-label="正在加载实验列表">{[1, 2, 3, 4].map((item) => <span key={item} />)}</div>; }
 function historyActionLabel(value: string) {
   const status = value.toLowerCase();

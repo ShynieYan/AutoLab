@@ -49,3 +49,13 @@ test("history filters and experiment rows adapt without horizontal overflow on s
   assert.match(styles, /\.history-experiment-table \.history-row > td \{[\s\S]*grid-column: 1 \/ -1/);
   assert.match(styles, /content: attr\(data-label\)/);
 });
+
+test("实验对比先展示中文可比性结论再展示结果与设置差异", () => {
+  assert.match(page, /comparisonPresentation\(comparison\)/);
+  assert.match(page, /影响直接比较的原因/);
+  assert.match(page, /B − A 主指标差值/);
+  assert.match(page, /实验设置差异/);
+  assert.match(styles, /\.comparison-checks \{ display:grid;/);
+  assert.match(styles, /\.comparison-result-grid \{ display:grid;/);
+  assert.match(styles, /\.comparison-design table \{ width:100%; table-layout:fixed;/);
+});

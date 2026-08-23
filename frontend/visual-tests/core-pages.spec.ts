@@ -4,6 +4,7 @@ import {
   agentSessionFixture,
   agentSessionId,
   failedRunStatusFixture,
+  comparisonFixture,
   historyFixture,
   historyDetailFixture,
   designSnapshotFixture,
@@ -39,6 +40,7 @@ async function installFixedApi(page: Page) {
       }
       return json(route, historyFixture);
     }
+    if (path === "/api/experiments/compare") return json(route, comparisonFixture);
     if (path === `/api/experiments/${visualRunId}`) return json(route, historyDetailFixture);
     if (path === `/api/experiments/${visualRunId}/design-snapshot`) return json(route, designSnapshotFixture);
     if (path === "/api/settings/llm") return json(route, llmFixture);
@@ -219,6 +221,18 @@ test("实验中心", async ({ page }) => {
   await page.getByText("实验中心", { exact: true }).first().click();
   await expect(page.locator(".history-experiment-table tbody tr")).toHaveCount(historyFixture.items.length);
   await assertStablePage(page, /实验中心/);
+});
+
+test("实验对比先说明可比性", async ({ page }) => {
+  await page.getByText("实验中心", { exact: true }).first().click();
+  await page.locator('.history-experiment-table tbody input[type="checkbox"]').nth(0).check();
+  await page.locator('.history-experiment-table tbody input[type="checkbox"]').nth(1).check();
+  await page.getByRole("button", { name: "比较", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "实验对比" })).toBeVisible();
+  await expect(page.getByText("不可直接比较", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("B − A 主指标差值")).toBeVisible();
+  await expect(page).toHaveScreenshot("experiment-comparison.png", { fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test("实验中心状态筛选写入 URL 并可刷新恢复", async ({ page }) => {
