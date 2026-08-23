@@ -9,7 +9,6 @@ import {
   type ResultTab
 } from "../components/results/resultNavigation";
 import { AgentPlanPage } from "../pages/AgentPlanPage";
-import { DatasetLibraryPlaceholderPage } from "../pages/DatasetLibraryPlaceholderPage";
 import { ExperimentDetailPage, type ExperimentDetailTab } from "../pages/ExperimentDetailPage";
 import { ExperimentHistoryPage } from "../pages/ExperimentHistoryPage";
 import { ExperimentResultPage } from "../pages/ExperimentResultPage";
@@ -17,10 +16,9 @@ import { ExperimentRunPage } from "../pages/ExperimentRunPage";
 import { FeatureExperimentPage } from "../pages/FeatureExperimentPage";
 import { HomePage } from "../pages/HomePage";
 import { SettingsPage } from "../pages/SettingsPage";
-import { TimeSeriesPlaceholderPage } from "../pages/TimeSeriesPlaceholderPage";
 import { workflowStore } from "../stores/workflowStore";
 
-export type PageKey = "home" | "feature" | "timeseries" | "dataset-library" | "plan" | "run" | "results" | "history" | "experiment-detail" | "settings";
+export type PageKey = "home" | "feature" | "plan" | "run" | "results" | "history" | "experiment-detail" | "settings";
 
 function readDetailLocation(): { runId: string; tab: ExperimentDetailTab } | null {
   const match = globalThis.location?.hash.match(/^#\/experiments\/([^/]+)\/([^/]+)$/);
@@ -206,10 +204,6 @@ export function App() {
     switch (page) {
       case "feature":
         return <FeatureExperimentPage navigate={navigate} />;
-      case "timeseries":
-        return <TimeSeriesPlaceholderPage navigate={navigate} />;
-      case "dataset-library":
-        return <DatasetLibraryPlaceholderPage navigate={navigate} />;
       case "plan":
         return <AgentPlanPage navigate={navigate} />;
       case "run":

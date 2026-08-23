@@ -24,8 +24,8 @@ test("结果口径使用中文且部署代码 Preview 保留安全边界", () =>
   }
 });
 
-test("README 使用统一版本表达且遗留路由保持兼容", () => {
+test("README 使用统一版本表达且不可达占位入口已清理", () => {
   assert.match(readme, /AutoLab 0\.1\.0/);
   assert.doesNotMatch(readme, /P1\.7 实验交付主链|P2 Alpha-1/);
-  for (const key of ["timeseries", "dataset-library"]) assert.match(app, new RegExp(`"${key}"`));
+  for (const key of ["timeseries", "dataset-library"]) assert.doesNotMatch(app, new RegExp(`"${key}"`));
 });
