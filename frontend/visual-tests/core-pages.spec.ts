@@ -4,6 +4,8 @@ import {
   historyFixture,
   historyDetailFixture,
   designSnapshotFixture,
+  evaluationArtifactFixture,
+  largeEvaluationArtifactFixture,
   llmFixture,
   navigationFixture,
   resultFixture,
@@ -19,6 +21,7 @@ async function json(route: Route, value: unknown, status = 200) {
 }
 
 async function installFixedApi(page: Page) {
+  const evaluationAttempts = new Map<string, number>();
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -32,9 +35,22 @@ async function installFixedApi(page: Page) {
     if (path === `/api/run/${visualRunId}`) return json(route, runStatusFixture);
     if (path === `/api/run/${visualRunId}/result`) return json(route, resultFixture);
     if (path === `/api/run/${visualRunId}/summary`) return json(route, summaryFixture);
+    const evaluationMatch = path.match(new RegExp(`^/api/run/${visualRunId}/evaluation/([^/]+)$`));
+    if (evaluationMatch) {
+      const modelId = decodeURIComponent(evaluationMatch[1]);
+      const attempts = (evaluationAttempts.get(modelId) ?? 0) + 1;
+      evaluationAttempts.set(modelId, attempts);
+      if (modelId === "gradient_boosting") return json(route, largeEvaluationArtifactFixture);
+      if (modelId === "logistic_regression" && attempts === 1) return json(route, { detail: "视觉回归模拟的首次加载失败。" }, 500);
+      return json(route, {
+        ...evaluationArtifactFixture,
+        model_id: modelId,
+        artifact: { ...evaluationArtifactFixture.artifact, model_id: modelId },
+      });
+    }
     if (path === "/api/settings/model-capabilities") return json(route, { items: [] });
     if (path.endsWith("/reports") || path.endsWith("/exports") || path.endsWith("/suggestions") || path.endsWith("/code-previews")) return json(route, []);
-    if (path.includes("reproducibility-manifest") || path.includes("deployment-validation") || path.includes("/evaluation/")) return json(route, { detail: "视觉回归固定数据未提供该高级证据。" }, 404);
+    if (path.includes("reproducibility-manifest") || path.includes("deployment-validation")) return json(route, { detail: "视觉回归固定数据未提供该高级证据。" }, 404);
     return json(route, { detail: `未配置的视觉回归接口：${path}` }, 404);
   });
 }
@@ -56,8 +72,27 @@ async function openFixture(page: Page) {
 
 async function assertStablePage(page: Page, heading: RegExp) {
   await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await assertNoPageOverflow(page);
   await expect(page).toHaveScreenshot({ fullPage: true });
+}
+
+async function assertNoPageOverflow(page: Page) {
+  const overflow = await page.evaluate(() => ({
+    documentWidth: document.documentElement.scrollWidth,
+    viewportWidth: window.innerWidth,
+    offenders: [...document.querySelectorAll("body *")]
+      .filter((node) => node.getBoundingClientRect().right > window.innerWidth + 1 || (node as HTMLElement).scrollWidth > (node as HTMLElement).clientWidth + 1)
+      .sort((left, right) => ((right as HTMLElement).scrollWidth - (right as HTMLElement).clientWidth) - ((left as HTMLElement).scrollWidth - (left as HTMLElement).clientWidth))
+      .slice(0, 24)
+      .map((node) => ({ tag: node.tagName.toLowerCase(), className: node.getAttribute("class") ?? "", right: Math.round(node.getBoundingClientRect().right), clientWidth: (node as HTMLElement).clientWidth, scrollWidth: (node as HTMLElement).scrollWidth, overflowX: getComputedStyle(node).overflowX })),
+  }));
+  expect(overflow.documentWidth, JSON.stringify(overflow.offenders)).toBeLessThanOrEqual(overflow.viewportWidth);
+}
+
+async function openEvaluation(page: Page) {
+  await page.getByText("结果", { exact: true }).first().click();
+  await page.getByRole("tab", { name: "模型评估" }).click();
+  await expect(page.getByRole("heading", { name: "分类报告（逐类别 Precision / Recall / F1）" })).toBeVisible();
 }
 
 test.beforeEach(async ({ page }) => {
@@ -82,6 +117,39 @@ test("结果", async ({ page }) => {
   await page.getByText("结果", { exact: true }).first().click();
   await expect(page.getByRole("tab")).toHaveCount(4);
   await assertStablePage(page, /视觉回归_超长分类实验名称/);
+});
+
+test("模型评估", async ({ page }) => {
+  await openEvaluation(page);
+  await expect(page.getByText("加载详细评估", { exact: true })).toHaveCount(0);
+  await assertStablePage(page, /视觉回归_超长分类实验名称/);
+});
+
+test("其他模型仅在展开后加载且缓存结果", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/evaluation/gradient_boosting")) requests.push(request.url());
+  });
+  await openEvaluation(page);
+  expect(requests).toHaveLength(0);
+  const detail = page.locator("details.model-detail-disclosure").filter({ hasText: "梯度提升分类器" });
+  await detail.locator(":scope > summary").click();
+  await expect(detail.getByRole("rowheader", { name: "类别_12_长名称验证" }).first()).toBeVisible();
+  await assertNoPageOverflow(page);
+  expect(requests).toHaveLength(1);
+  await detail.locator(":scope > summary").click();
+  await detail.locator(":scope > summary").click();
+  await page.waitForTimeout(100);
+  expect(requests).toHaveLength(1);
+});
+
+test("详细评估失败后可以重试", async ({ page }) => {
+  await openEvaluation(page);
+  const detail = page.locator("details.model-detail-disclosure").filter({ hasText: "逻辑回归分类器" });
+  await detail.locator(":scope > summary").click();
+  await expect(detail.getByRole("button", { name: "重试" })).toBeVisible();
+  await detail.getByRole("button", { name: "重试" }).click();
+  await expect(detail.getByRole("heading", { name: "分类报告（逐类别 Precision / Recall / F1）" })).toBeVisible();
 });
 
 test("实验中心", async ({ page }) => {

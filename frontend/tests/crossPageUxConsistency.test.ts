@@ -125,7 +125,7 @@ test("Results 保持四个 Tab 和工程化结果文案", () => {
 test("模型评估和审计高级内容保持默认折叠", () => {
   assert.match(results, /open=\{isBest\}/);
   assert.match(results, /className="audit-raw-logs"/);
-  assert.match(evaluation, /<details className="evaluation-data-table"><summary>数据表<\/summary>/);
+  assert.match(evaluation, /<details className="evaluation-data-table">[\s\S]*<summary>查看混淆矩阵原始数据<\/summary>/);
   assert.match(styles, /\.model-detail-disclosure,[\s\S]*\.audit-raw-logs,[\s\S]*\.evaluation-data-table/);
   assert.match(styles, /> summary::marker \{[\s\S]*display: none/);
 });

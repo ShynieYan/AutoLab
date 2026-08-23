@@ -4560,6 +4560,7 @@ textarea:focus {
   color: #64748b;
   font-size: 12px;
   font-weight: 800;
+  overflow-wrap: anywhere;
 }
 
 .evaluation-facts strong,
@@ -4644,6 +4645,7 @@ textarea:focus {
 .model-evaluation-panel {
   display: grid;
   gap: 16px;
+  min-width: 0;
   border: 1px solid #cde3e8;
   border-radius: 14px;
   padding: 16px;
@@ -4674,12 +4676,42 @@ textarea:focus {
 
 .evaluation-detail-grid {
   display: grid;
+  min-width: 0;
   gap: 18px;
 }
 
 .evaluation-detail-grid > div {
   display: grid;
   gap: 10px;
+}
+
+.evaluation-report-section {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.evaluation-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.evaluation-table table {
+  width: max-content;
+  min-width: 100%;
+}
+
+.evaluation-table :is(th, td) {
+  min-width: 96px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.evaluation-table th:first-child {
+  min-width: 180px;
+  max-width: 320px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .visual-evaluation {
@@ -4709,6 +4741,7 @@ textarea:focus {
 
 .visual-chart-grid {
   display: grid;
+  min-width: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
@@ -4872,8 +4905,10 @@ textarea:focus {
   color: #64748b;
 }
 
-.heatmap-scroll.compact {
+.heatmap-scroll {
+  max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
   padding-bottom: 5px;
 }
 
@@ -5418,6 +5453,11 @@ select:focus-visible {
 .evaluation-ranking .best-model-row:hover { background: #e7f6f1; }
 .evaluation-ranking .best-model-row td:first-child { box-shadow: inset 3px 0 0 #159184; }
 
+.results-tab-panel,
+.result-tab-stack,
+.model-detail-disclosure { min-width: 0; max-width: 100%; }
+.result-tab-stack > * { min-width: 0; max-width: 100%; }
+.results-page :is(.evaluation-ranking, .evaluation-table) { overflow-x: auto; overflow-y: hidden; }
 .model-detail-disclosure { padding: 0; overflow: clip; }
 .model-detail-disclosure > summary {
   display: flex;
@@ -5433,12 +5473,33 @@ select:focus-visible {
 .model-detail-disclosure > summary:hover { background: var(--ux-surface-subtle); }
 .model-detail-disclosure > summary span:first-child { display: grid; gap: 3px; }
 .model-detail-disclosure > summary small { color: var(--ux-primary); font-weight: 800; }
-.model-detail-disclosure > summary strong { color: var(--ux-text); font-size: 17px; }
+.model-detail-disclosure > summary strong { color: var(--ux-text); font-size: 17px; overflow-wrap: anywhere; }
 .model-detail-disclosure > summary span:last-child { color: var(--ux-text-muted); font-size: 13px; }
-.model-detail-content { display: grid; gap: 18px; border-top: 1px solid var(--ux-border); padding: 20px; }
+.model-detail-content { display: grid; min-width: 0; gap: 18px; border-top: 1px solid var(--ux-border); padding: 20px; }
 .best-model-detail { border-color: #a9d8d2; }
 
+.model-parameter-disclosure {
+  min-width: 0;
+  border: 1px solid var(--ux-border);
+  border-radius: 10px;
+  background: var(--ux-surface-subtle);
+}
+.model-parameter-disclosure > summary {
+  min-height: 44px;
+  padding: 11px 14px;
+  color: var(--ux-text-muted);
+  cursor: pointer;
+  font-weight: 750;
+  list-style: none;
+}
+.model-parameter-disclosure > summary::-webkit-details-marker { display: none; }
+.model-parameter-disclosure[open] > summary { border-bottom: 1px solid var(--ux-border); }
+.model-parameter-disclosure > :not(summary) { margin: 12px; }
+
 .evaluation-data-table {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   border: 1px solid var(--ux-border);
   border-radius: 10px;
   background: var(--ux-surface-subtle);
@@ -5698,11 +5759,22 @@ select:focus-visible {
   .evaluation-detail-grid { grid-template-columns: 1fr; }
 }
 
+@media (max-width: 1200px) {
+  .results-page .validation-stability-list article {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 600px) {
   .studio-page { gap: 16px; }
   .studio-page-header h1 { font-size: 30px; }
   .studio-section-heading { align-items: flex-start; flex-direction: column; }
   .model-detail-disclosure > summary { align-items: flex-start; flex-direction: column; }
+  .model-detail-content { padding: 14px; }
+  .model-evaluation-panel { padding: 14px; }
+  .visual-evaluation-heading { align-items: flex-start; flex-direction: column; }
+  .evaluation-table th:first-child { min-width: 150px; max-width: 220px; }
+  .results-page .validation-stability-list article { grid-template-columns: 1fr; }
   .studio-actions { align-items: stretch; flex-direction: column; }
   .studio-actions > button,
   .studio-actions > a { justify-content: center; width: 100%; }

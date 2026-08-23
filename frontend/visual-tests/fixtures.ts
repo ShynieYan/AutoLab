@@ -164,6 +164,82 @@ export const resultFixture = {
   logs: runStatusFixture.log_lines,
 };
 
+const binaryLabels = ["无需人工复核_超长类别名称", "建议人工复核_超长类别名称"];
+const binaryClassMetrics = [
+  { label: binaryLabels[0], precision: 0.86, recall: 0.89, f1: 0.875, support: 152 },
+  { label: binaryLabels[1], precision: 0.78, recall: 0.73, f1: 0.754, support: 88 },
+];
+
+export const evaluationArtifactFixture = {
+  available: true,
+  run_id: visualRunId,
+  model_id: "random_forest",
+  reason: null,
+  artifact: {
+    schema_version: "1.0",
+    detail_level: "full",
+    model_id: "random_forest",
+    trial_id: 17,
+    task_type: "binary_classification",
+    validation_strategy: "stratified_k_fold",
+    primary_metric: "macro_f1",
+    prediction_coverage: { original_count: 240, predicted_count: 240, missing_count: 0, duplicate_count: 0, complete_oof: true },
+    scalar_metrics: { accuracy: 0.8333, precision: 0.78, recall: 0.73, f1: 0.754, macro_f1: 0.8145, roc_auc: 0.8912, pr_auc: 0.8476 },
+    classification: {
+      labels: binaryLabels,
+      positive_label: binaryLabels[1],
+      positive_label_source: "user",
+      confusion_matrix: { labels: binaryLabels, matrix: [[135, 17], [24, 64]], normalized_matrix: [[0.8882, 0.1118], [0.2727, 0.7273]] },
+      class_metrics: binaryClassMetrics,
+      accuracy: 0.8333,
+      precision: 0.78,
+      recall: 0.73,
+      f1: 0.754,
+      macro_precision: 0.82,
+      macro_recall: 0.81,
+      macro_f1: 0.8145,
+      weighted_f1: 0.831,
+      roc_auc: 0.8912,
+      pr_auc: 0.8476,
+      roc_curve: { curve_type: "roc", x: [0, 0.08, 0.19, 0.36, 1], y: [0, 0.49, 0.73, 0.91, 1], thresholds: [1, 0.82, 0.61, 0.39, 0], auc: 0.8912, source: "predict_proba", positive_label: binaryLabels[1] },
+      precision_recall_curve: { curve_type: "precision_recall", x: [0, 0.24, 0.51, 0.73, 1], y: [1, 0.93, 0.86, 0.78, 0.37], thresholds: [0.91, 0.74, 0.58, 0.4], auc: 0.8476, source: "predict_proba", positive_label: binaryLabels[1] },
+      score_source: "predict_proba",
+      score_unavailable_reason: null,
+    },
+    regression: null,
+    warnings: [],
+  },
+};
+
+const manyLabels = Array.from({ length: 12 }, (_, index) => `类别_${String(index + 1).padStart(2, "0")}_长名称验证`);
+export const largeEvaluationArtifactFixture = {
+  ...evaluationArtifactFixture,
+  model_id: "gradient_boosting",
+  artifact: {
+    ...evaluationArtifactFixture.artifact,
+    model_id: "gradient_boosting",
+    task_type: "multiclass_classification",
+    scalar_metrics: { accuracy: 0.79, macro_precision: 0.77, macro_recall: 0.75, macro_f1: 0.76, weighted_f1: 0.78 },
+    classification: {
+      ...evaluationArtifactFixture.artifact.classification,
+      labels: manyLabels,
+      positive_label: null,
+      positive_label_source: "unavailable",
+      confusion_matrix: {
+        labels: manyLabels,
+        matrix: manyLabels.map((_, row) => manyLabels.map((__, column) => row === column ? 18 + row : Math.abs(row - column) === 1 ? 2 : 0)),
+        normalized_matrix: null,
+      },
+      class_metrics: manyLabels.map((label, index) => ({ label, precision: 0.71 + index / 100, recall: 0.69 + index / 100, f1: 0.7 + index / 100, support: 18 + index })),
+      roc_curve: null,
+      precision_recall_curve: null,
+      score_source: "unavailable",
+      score_unavailable_reason: "多分类曲线未生成。",
+    },
+    warnings: [{ code: "MULTICLASS_CURVES_DEFERRED", message: "多分类曲线暂未生成。", severity: "info" }],
+  },
+};
+
 export const summaryFixture = {
   run: {
     run_id: visualRunId,
@@ -189,7 +265,14 @@ export const summaryFixture = {
   },
   result: resultFixture,
   analysis: { schema_version: "1.0", experiment_id: experimentPlan.experiment_name, run_id: visualRunId, round_id: 1, best_model: "random_forest", primary_metric: "macro_f1", metric_direction: "maximize", score: 0.8421, recommendation: "save_model", reasons: [reason("best_score", "随机森林取得当前最佳结果。")], warnings: [], summary: "随机森林在宏平均 F1 上表现最佳。" },
-  evaluation_summary: { available: false, best_model_id: "random_forest", models: [], generation_failure_count: 0, store_failure_count: 0, unavailable_reason: "视觉回归固定数据不加载评估 Artifact。" },
+  evaluation_summary: {
+    available: true,
+    best_model_id: "random_forest",
+    models: [{ model_id: "random_forest", available: true, detail_level: "light", task_type: "binary_classification", scalar_metrics: evaluationArtifactFixture.artifact.scalar_metrics, prediction_coverage: evaluationArtifactFixture.artifact.prediction_coverage, warning_codes: [], confusion_matrix: evaluationArtifactFixture.artifact.classification.confusion_matrix, confusion_matrix_available_in_detail: true }],
+    generation_failure_count: 0,
+    store_failure_count: 0,
+    unavailable_reason: null,
+  },
   experiment_source: null,
   model_display_names: { logistic_regression: "逻辑回归分类器", random_forest: "随机森林分类器", gradient_boosting: "梯度提升分类器" },
 };

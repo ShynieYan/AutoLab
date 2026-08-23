@@ -53,7 +53,16 @@ test("Results 高级证据保持折叠且小屏布局不横向溢出", () => {
 
 test("模型详细评估随详情展开自动加载且不显示冗余加载按钮", () => {
   assert.doesNotMatch(evaluation, />加载详细评估<\/button>/);
-  assert.match(page, /onToggle=\{\(event\) => \{ if \(event\.currentTarget\.open/);
+  assert.match(page, /onToggle=\{\(event\) => \{[\s\S]*if \(event\.currentTarget\.open/);
   assert.match(page, /workflowStore\.loadEvaluationArtifact\(runId, row\.model_id\)/);
   assert.match(evaluation, />重试<\/button>/);
+});
+
+test("最佳模型优先展示评估并将参数表降为辅助折叠内容", () => {
+  assert.ok(page.indexOf("<ModelEvaluationPanel") < page.indexOf('className="model-parameter-disclosure"'));
+  assert.match(page, /open=\{isBest\}/);
+  assert.match(evaluation, /分类报告（逐类别 Precision \/ Recall \/ F1）/);
+  assert.match(evaluation, /<summary>查看混淆矩阵原始数据<\/summary>/);
+  assert.match(styles, /\.evaluation-table \{[\s\S]*overflow-x: auto/);
+  assert.match(styles, /\.model-detail-content \{[^}]*min-width: 0/);
 });
