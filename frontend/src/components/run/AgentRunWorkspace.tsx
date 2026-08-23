@@ -752,7 +752,7 @@ export function AgentRunWorkspace({
                   />
                 </div>
                 <details className="round-advanced-evidence compact-disclosure">
-                  <summary>本轮高级证据</summary>
+                  <summary>本轮高级运行证据</summary>
                 {round.llm_guidance ? <section className="insight-section">
                   <h4>DeepSeek 建议与采纳记录</h4>
                   <div className="studio-metric-strip">

@@ -37,7 +37,7 @@ test("Run 首屏聚合运行摘要并渐进披露历史与技术证据", () => {
     assert.ok(run.includes(label), `Run 首屏缺少：${label}`);
   }
   assert.match(run, /open=\{expandedRoundIds\.has\(round\.round_id\)\}/);
-  assert.match(run, /<summary>本轮高级证据<\/summary>/);
+  assert.match(run, /<summary>本轮高级运行证据<\/summary>/);
   assert.match(run, /<summary>高级运行证据<\/summary>/);
   assert.match(run, /训练日志 \/ 技术日志/);
   assert.match(run, /<h2>预算与技术信息<\/h2>/);
@@ -59,7 +59,7 @@ test("Run 默认显示模式和最近轮 DeepSeek 摘要但折叠技术细节", 
   ]) {
     assert.ok(run.includes(label), `Run 默认摘要缺少：${label}`);
   }
-  assert.match(run, /<summary>本轮高级证据<\/summary>/);
+  assert.match(run, /<summary>本轮高级运行证据<\/summary>/);
   assert.match(run, /<summary>DeepSeek 技术证据<\/summary>/);
 });
 

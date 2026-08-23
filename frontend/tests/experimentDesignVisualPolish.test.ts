@@ -45,7 +45,7 @@ test("Agent 常用预算保持简洁，自定义强度才展示详细预算", ()
   assert.match(settings, /value\.strength !== "advanced"/);
   assert.match(settings, /agent-budget-summary/);
   assert.match(settings, /agent-custom-budget-grid/);
-  assert.match(settings, /3\.3 部署资源约束/);
+  assert.match(settings, /4\.2 部署资源约束/);
   assert.match(settings, /className="advanced-compact-section agent-permission-details"/);
   assert.match(settings, /<details className="studio-panel setup-advanced-panel"/);
 });
@@ -86,7 +86,8 @@ test("Agent 搜索预算合入优化强度且仅自定义时展示输入", () =>
     .map((heading) => draft.indexOf(heading));
   assert.ok(positions.every((position) => position >= 0));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions);
-  assert.ok(settings.indexOf("<AgentDraftSettings") < settings.indexOf("3.3 部署资源约束"));
+  assert.ok(settings.indexOf("<AgentDraftSettings") < settings.indexOf("4.2 部署资源约束"));
+  assert.ok(settings.indexOf('<details className="studio-panel setup-advanced-panel"') < settings.indexOf("4.2 部署资源约束"));
   assert.match(settings, /value\.strength !== "advanced"/);
   assert.doesNotMatch(settings, /disabled=\{value\.strength !== "advanced"\}/);
   assert.doesNotMatch(settings, /3\.3 搜索预算|3\.4 运行时间限制/);
@@ -110,8 +111,8 @@ test("2.x 与 3.x 小节标题复用统一标题和说明样式", () => {
     "2.3 模型范围",
     "3.1 优化目标",
     "3.2 优化强度",
-    "3.3 部署资源约束",
     "4 · 高级设置",
+    "4.2 部署资源约束",
   ]) {
     const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     assert.match(settings, new RegExp(`settings-section-title[^>]*>${escaped}|>${escaped}<[^>]*settings-section-title`));

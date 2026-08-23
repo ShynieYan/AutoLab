@@ -543,8 +543,19 @@ export function ExperimentSettingsPanel(props: Props) {
             当前选择单次验证：只运行一次，不进行 Agent 自动优化。
           </div>
         )}
-        <fieldset className="model-option-fieldset agent-resource-section">
-          <legend className="settings-section-title">3.3 部署资源约束</legend>
+      </section>
+
+      <details className="studio-panel setup-advanced-panel" open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}>
+        <summary>
+          <span className="advanced-summary-copy">
+            <strong className="settings-section-title">4 · 高级设置</strong>
+            <span className="settings-section-description">授权范围、专家调试与其他高级选项</span>
+          </span>
+          <span className="advanced-summary-chevron" aria-hidden="true" />
+        </summary>
+        <AgentPermissionSettings value={agentDraft} onChange={onAgentDraft} />
+        <fieldset className="model-option-fieldset agent-resource-section advanced-compact-section">
+          <legend className="settings-section-title">4.2 部署资源约束</legend>
           <p className="settings-section-description">Flash 限制始终是硬约束；启用后超限模型不会进入最终排名，不依赖优化目标。</p>
           <div className="resource-constraint-grid">
             <ResourceLimit
@@ -575,17 +586,6 @@ export function ExperimentSettingsPanel(props: Props) {
             </div>
           </div>
         </fieldset>
-      </section>
-
-      <details className="studio-panel setup-advanced-panel" open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}>
-        <summary>
-          <span className="advanced-summary-copy">
-            <strong className="settings-section-title">4 · 高级设置</strong>
-            <span className="settings-section-description">授权范围、专家调试与其他高级选项</span>
-          </span>
-          <span className="advanced-summary-chevron" aria-hidden="true" />
-        </summary>
-        <AgentPermissionSettings value={agentDraft} onChange={onAgentDraft} />
         <section className="advanced-compact-section single-run-entry">
           <h3>专家 / 调试：执行方式</h3>
           <p>默认使用自动优化任务；仅在需要验证当前方案时选择单次运行。</p>
@@ -962,7 +962,7 @@ function AgentPermissionSettings({
           />
           考虑 Fold 稳定性
         </label>
-        <small>Flash 限制由 3.3 设置；启用后自动作为硬约束，无需重复授权。</small>
+        <small>Flash 限制由高级设置中的部署资源约束控制；启用后自动作为硬约束，无需重复授权。</small>
       </div>
       <label className="compact-authorization-check" id="agent-authorization-confirmation">
         <input
