@@ -31,7 +31,14 @@ async function installFixedApi(page: Page) {
     const path = url.pathname;
     if (!path.startsWith("/api/")) return route.continue();
     if (path === "/api/experiments/navigation-summary") return json(route, navigationFixture);
-    if (path === "/api/experiments") return json(route, historyFixture);
+    if (path === "/api/experiments") {
+      const status = url.searchParams.get("status");
+      if (status) {
+        const items = historyFixture.items.slice(0, 2).map((item) => ({ ...item, status, best_model: status === "completed" ? item.best_model : null, best_model_display_name: status === "completed" ? item.best_model_display_name : null, best_score: status === "completed" ? item.best_score : null }));
+        return json(route, { ...historyFixture, items, total: items.length });
+      }
+      return json(route, historyFixture);
+    }
     if (path === `/api/experiments/${visualRunId}`) return json(route, historyDetailFixture);
     if (path === `/api/experiments/${visualRunId}/design-snapshot`) return json(route, designSnapshotFixture);
     if (path === "/api/settings/llm") return json(route, llmFixture);
@@ -212,6 +219,47 @@ test("实验中心", async ({ page }) => {
   await page.getByText("实验中心", { exact: true }).first().click();
   await expect(page.locator(".history-experiment-table tbody tr")).toHaveCount(historyFixture.items.length);
   await assertStablePage(page, /实验中心/);
+});
+
+test("实验中心状态筛选写入 URL 并可刷新恢复", async ({ page }) => {
+  await page.getByText("实验中心", { exact: true }).first().click();
+  for (const option of [{ label: "运行中", value: "running" }, { label: "已完成", value: "completed" }, { label: "失败", value: "failed" }, { label: "全部", value: "" }]) {
+    await page.getByRole("button", { name: option.label, exact: true }).click();
+    expect(new URL(page.url()).searchParams.get("status") ?? "").toBe(option.value);
+    expect(new URL(page.url()).hash).toBe("#/experiments");
+    await expect(page.getByRole("button", { name: option.label, exact: true })).toHaveAttribute("aria-pressed", "true");
+  }
+  await page.getByRole("button", { name: "失败", exact: true }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "失败", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "全部", exact: true }).click();
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "失败", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.goForward();
+  await expect(page.getByRole("button", { name: "全部", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("统一实验详情四区", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto(`/#/experiments/${visualRunId}/overview`);
+  await expect(page.getByRole("tab")).toHaveCount(4);
+  for (const label of ["实验概览", "实验结果", "实验资产", "运行记录"]) await expect(page.getByRole("tab", { name: label })).toBeVisible();
+  await expect(page.locator(".recent-item")).toHaveCount(3);
+  const undersized = await page.locator(".experiment-detail-tabs button, .detail-header-actions button").evaluateAll((nodes) => nodes.filter((node) => node.getBoundingClientRect().height < 44).map((node) => node.textContent?.trim()));
+  expect(undersized).toEqual([]);
+  await page.getByRole("tab", { name: "实验概览" }).focus();
+  await expect(page.getByRole("tab", { name: "实验概览" })).toBeFocused();
+  await page.getByRole("tab", { name: "实验概览" }).evaluate((element) => (element as HTMLElement).blur());
+  expect(pageErrors).toEqual([]);
+  await assertStablePage(page, /视觉回归_超长分类实验名称/);
+});
+
+test("旧资产深链接恢复到实验资产分区", async ({ page }) => {
+  await page.goto(`/#/experiments/${visualRunId}/lineage`);
+  await expect(page.getByRole("tab", { name: "实验资产" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Lineage 追溯" })).toHaveAttribute("aria-current", "page");
+  await assertNoPageOverflow(page);
 });
 
 test("设置", async ({ page }) => {

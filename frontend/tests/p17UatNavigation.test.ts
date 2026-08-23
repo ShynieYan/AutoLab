@@ -44,9 +44,11 @@ test("模型交付禁用状态均有可见原因且创建错误不会被吞掉",
   assert.match(detail, /<InlineError message=\{error\}/);
 });
 
-test("侧栏保留实验中心、状态快捷入口与最近实验", () => {
+test("侧栏保留实验中心、三个最近实验与设置入口", () => {
   assert.match(sidebar, /getExperimentHistory/);
-  for (const text of ["实验中心", "运行中", "已完成", "失败", "最近实验", "sidebar-count"]) assert.match(sidebar, new RegExp(text));
+  for (const text of ["实验中心", "最近实验", "设置", "sidebar-count"]) assert.match(sidebar, new RegExp(text));
+  for (const text of [">运行中<", ">已完成<", ">失败<", "P2 Alpha"]) assert.doesNotMatch(sidebar, new RegExp(text));
+  assert.match(sidebar, /page_size: 3/);
   assert.doesNotMatch(sidebar, />自主优化</);
   for (const text of ["模型交付包", "复现记录", "部署验证", "部署代码生成 Preview"]) assert.doesNotMatch(sidebar, new RegExp(text));
 });

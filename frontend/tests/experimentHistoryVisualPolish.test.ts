@@ -36,7 +36,7 @@ test("desktop history rows keep long names wrapped and every field in one aligne
   assert.match(page, /history-col-experiment/);
   assert.match(page, /className="history-dataset-cell"[^>]*><span>/);
   assert.match(page, /<tr key=\{item\.run_id\}[\s\S]*?<\/tr>/);
-  assert.match(styles, /\.history-col-experiment \{ width: 290px; \}/);
+  assert.match(styles, /\.history-col-experiment \{ width: 270px; \}/);
   assert.match(styles, /\.history-experiment-cell strong \{[\s\S]*white-space: normal;[\s\S]*-webkit-line-clamp: 2;/);
   assert.match(styles, /\.history-dataset-cell > span \{[\s\S]*white-space: normal;[\s\S]*-webkit-line-clamp: 2;/);
   assert.match(styles, /\.history-experiment-table tbody tr \{[\s\S]*border-bottom: 1px solid/);

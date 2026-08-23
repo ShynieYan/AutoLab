@@ -1244,6 +1244,32 @@ tr:last-child td {
   background: var(--ux-surface-subtle);
 }
 
+.history-status-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.history-status-filter button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--ux-border);
+  border-radius: 10px;
+  background: var(--ux-surface);
+  color: var(--ux-text-muted);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.history-status-filter button:hover,
+.history-status-filter button.active {
+  border-color: var(--ux-primary);
+  background: var(--ux-primary-soft);
+  color: var(--ux-primary-strong);
+}
+
 .history-filter-bar input,
 .history-filter-bar select,
 .history-filter-bar button {
@@ -1281,13 +1307,13 @@ tr:last-child td {
   overflow: hidden;
 }
 
-.history-col-compare { width: 58px; }
-.history-col-experiment { width: 290px; }
-.history-col-dataset { width: 230px; }
-.history-col-status { width: 92px; }
-.history-col-result { width: 230px; }
-.history-col-time { width: 118px; }
-.history-col-action { width: 126px; }
+.history-col-compare { width: 52px; }
+.history-col-experiment { width: 270px; }
+.history-col-dataset { width: 205px; }
+.history-col-status { width: 88px; }
+.history-col-result { width: 205px; }
+.history-col-time { width: 112px; }
+.history-col-action { width: 128px; }
 
 .history-experiment-table tbody tr {
   border-bottom: 1px solid #e7edf2;
@@ -5348,9 +5374,14 @@ code {
 .experiment-detail-header { display:flex; align-items:flex-end; justify-content:space-between; gap:24px; }
 .detail-header-actions { display:flex; gap:10px; flex-wrap:wrap; }
 .experiment-detail-tabs { display:flex; gap:4px; overflow-x:auto; padding:6px; margin:20px 0 24px; border:1px solid #dbe7ef; border-radius:16px; background:rgba(255,255,255,.86); box-shadow:0 10px 30px rgba(42,74,94,.06); }
-.experiment-detail-tabs button { flex:0 0 auto; border:0; background:transparent; color:#52647a; border-radius:11px; padding:10px 14px; cursor:pointer; font-weight:650; }
+.experiment-detail-tabs button { flex:0 0 auto; min-height:44px; border:0; background:transparent; color:#52647a; border-radius:11px; padding:10px 14px; cursor:pointer; font-weight:650; }
 .experiment-detail-tabs button:hover { background:#eef8fa; color:#087f8c; }
 .experiment-detail-tabs button.active { background:#dff5f6; color:#057c89; box-shadow:inset 0 0 0 1px #c4e9ec; }
+.experiment-asset-tabs { display:flex; flex-wrap:wrap; gap:8px; padding:10px; border:1px solid #dbe7ef; border-radius:14px; background:#f8fbfd; }
+.experiment-asset-tabs button { min-height:44px; padding:0 14px; border:1px solid transparent; border-radius:10px; background:transparent; color:#52647a; cursor:pointer; font:inherit; font-weight:700; }
+.experiment-asset-tabs button:hover,.experiment-asset-tabs button.active { border-color:#c4e9ec; background:#fff; color:#057c89; }
+.experiment-assets-workspace { min-width:0; }
+.detail-disclosure-content { display:grid; gap:16px; padding-top:16px; min-width:0; }
 .detail-tab-content { display:grid; gap:18px; }
 .detail-fact-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-top:16px; }
 .detail-fact { min-width:0; padding:14px 16px; border:1px solid #dce8ef; border-radius:13px; background:#fbfdff; }
@@ -5411,7 +5442,7 @@ code {
 .studio-alert { display:flex; align-items:flex-start; gap:9px; }
 
 @media (max-width:1100px) { .detail-fact-grid,.asset-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }.intelligence-columns { grid-template-columns:1fr; } }
-@media (max-width:720px) { .experiment-detail-header { align-items:flex-start; flex-direction:column; }.detail-fact-grid,.asset-status-grid { grid-template-columns:1fr; }.evidence-row { grid-template-columns:1fr; gap:5px; }.history-row-actions { flex-direction:column; align-items:flex-start; } }
+@media (max-width:720px) { .experiment-detail-header { align-items:flex-start; flex-direction:column; }.experiment-detail-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); }.experiment-detail-tabs button { min-width:0; padding:10px 4px; font-size:13px; }.detail-fact-grid,.asset-status-grid { grid-template-columns:1fr; }.evidence-row { grid-template-columns:1fr; gap:5px; }.history-row-actions { flex-direction:column; align-items:flex-start; } }
 
 /* Frontend UX Polish Phase 2: restrained, data-first application surfaces. */
 :root {

@@ -17,7 +17,7 @@ test("Experiment Detail 默认导航隐藏 AI 解读入口并降级旧深链接"
   const detail = readFileSync(new URL("../src/pages/ExperimentDetailPage.tsx", import.meta.url), "utf8");
   const tabs = detail.slice(detail.indexOf("const tabs"), detail.indexOf("function visibleDetailTab"));
   assert.doesNotMatch(tabs, /AI 下一步建议|智能结论|AI 结果解读/);
-  assert.match(detail, /tab === "advisor" \|\| tab === "intelligence" \? "audit"/);
+  assert.match(detail, /tab === "advisor" \|\| tab === "intelligence"\) return "audit"/);
   assert.doesNotMatch(detail, /getExperimentSuggestions\(runId\)/);
   assert.doesNotMatch(detail, /getExperimentIntelligence\(runId\)/);
 });

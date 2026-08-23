@@ -1,17 +1,8 @@
-import {
-  CheckCircle2,
-  ChevronDown,
-  CircleX,
-  FlaskConical,
-  History,
-  PlayCircle,
-  Plus,
-  Settings,
-} from "lucide-react";
+import { ChevronDown, FlaskConical, History, Plus, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { PageKey } from "../app/App";
-import { getExperimentHistory, getExperimentNavigationSummary } from "../api/client";
+import { getExperimentHistory } from "../api/client";
 import type { ExperimentDetailTab } from "../pages/ExperimentDetailPage";
 import { workflowStore } from "../stores/workflowStore";
 import type { ExperimentHistoryItem } from "../types/p0";
@@ -25,23 +16,14 @@ type Props = {
 export function ChatSidebar({ currentPage, navigate, openExperiment }: Props) {
   const [items, setItems] = useState<ExperimentHistoryItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [statusCounts, setStatusCounts] = useState({ running: 0, completed: 0, failed: 0 });
   const [error, setError] = useState(false);
   const [recentOpen, setRecentOpen] = useState(true);
 
   async function refresh() {
     try {
-      const [value, navigation] = await Promise.all([
-        getExperimentHistory({ page: 1, page_size: 5, sort: "created_desc" }),
-        getExperimentNavigationSummary(),
-      ]);
+      const value = await getExperimentHistory({ page: 1, page_size: 3, sort: "created_desc" });
       setItems(value.items);
-      setTotal(navigation.total);
-      setStatusCounts({
-        running: navigation.running,
-        completed: navigation.completed,
-        failed: navigation.failed,
-      });
+      setTotal(value.total);
       setError(false);
     } catch {
       setError(true);
@@ -59,8 +41,8 @@ export function ChatSidebar({ currentPage, navigate, openExperiment }: Props) {
     navigate("feature");
   }
 
-  function openCenter(status?: "running" | "completed" | "failed") {
-    history.replaceState(null, "", status ? `${location.pathname}?status=${status}` : location.pathname);
+  function openCenter() {
+    history.replaceState(null, "", `${location.pathname}#/experiments`);
     globalThis.dispatchEvent(new Event("autolab:history-filter"));
     navigate("history");
   }
@@ -98,23 +80,6 @@ export function ChatSidebar({ currentPage, navigate, openExperiment }: Props) {
           <span>实验中心</span>
           <span className="sidebar-count">{total}</span>
         </button>
-        <div className="sidebar-status-shortcuts" aria-label="实验状态快捷入口">
-          <button className="sidebar-nav-item" onClick={() => openCenter("running")}>
-            <PlayCircle size={16} />
-            <span>运行中</span>
-            <span className="sidebar-count">{statusCounts.running}</span>
-          </button>
-          <button className="sidebar-nav-item" onClick={() => openCenter("completed")}>
-            <CheckCircle2 size={16} />
-            <span>已完成</span>
-            <span className="sidebar-count">{statusCounts.completed}</span>
-          </button>
-          <button className="sidebar-nav-item" onClick={() => openCenter("failed")}>
-            <CircleX size={16} />
-            <span>失败</span>
-            <span className="sidebar-count">{statusCounts.failed}</span>
-          </button>
-        </div>
         <section className="sidebar-section">
           <button
             className="sidebar-section-toggle"
@@ -126,7 +91,7 @@ export function ChatSidebar({ currentPage, navigate, openExperiment }: Props) {
           </button>
           {recentOpen ? (
             <div className="recent-list">
-              {items.slice(0, 5).map((item) => {
+              {items.slice(0, 3).map((item) => {
                 const status = safeStatus(item.status);
                 return (
                   <button className="recent-item compact" key={item.run_id} onClick={() => openRecent(item)}>
@@ -149,7 +114,6 @@ export function ChatSidebar({ currentPage, navigate, openExperiment }: Props) {
           <Settings size={17} />
           <span>设置</span>
         </button>
-        <div className="mock-mode-pill">P2 Alpha · Preview 需人工确认</div>
       </div>
     </aside>
   );

@@ -38,8 +38,21 @@ export function ExperimentHistoryPage({ openExperiment }: Props) {
       setPage(1);
     };
     globalThis.addEventListener("autolab:history-filter", syncStatusFromLocation);
-    return () => globalThis.removeEventListener("autolab:history-filter", syncStatusFromLocation);
+    globalThis.addEventListener("popstate", syncStatusFromLocation);
+    return () => {
+      globalThis.removeEventListener("autolab:history-filter", syncStatusFromLocation);
+      globalThis.removeEventListener("popstate", syncStatusFromLocation);
+    };
   }, []);
+
+  function selectStatus(nextStatus: string) {
+    const params = new URLSearchParams(globalThis.location.search);
+    if (nextStatus) params.set("status", nextStatus); else params.delete("status");
+    const queryString = params.toString();
+    history.pushState(null, "", `${location.pathname}${queryString ? `?${queryString}` : ""}#/experiments`);
+    setStatus(nextStatus);
+    setPage(1);
+  }
 
   function toggle(runId: string) { setSelected((current) => current.includes(runId) ? current.filter((item) => item !== runId) : current.length < 2 ? [...current, runId] : [current[1], runId]); }
   async function compare() {
@@ -55,6 +68,9 @@ export function ExperimentHistoryPage({ openExperiment }: Props) {
     {error ? <div className="studio-alert danger" role="alert">{error}</div> : null}
     <section className="studio-panel">
       <div className="studio-section-heading"><div><span className="studio-kicker">实验清单</span><h2>{view.listTitle}</h2></div><span className="studio-status-pill">共 {total} 项</span></div>
+      <div className="history-status-filter" role="group" aria-label="状态筛选">
+        {[{ value: "", label: "全部" }, { value: "running", label: "运行中" }, { value: "completed", label: "已完成" }, { value: "failed", label: "失败" }].map((option) => <button type="button" className={status === option.value ? "active" : ""} aria-pressed={status === option.value} key={option.value || "all"} onClick={() => selectStatus(option.value)}>{option.label}</button>)}
+      </div>
       <form className="history-filter-bar" onSubmit={(event) => { event.preventDefault(); void load(1); }}>
         <input aria-label="搜索实验" placeholder="搜索实验名称、数据集或 Run ID" value={query} onChange={(event) => setQuery(event.target.value)} />
         <select aria-label="排序" value={sort} onChange={(event) => setSort(event.target.value)}><option value="created_desc">时间从新到旧</option><option value="created_asc">时间从旧到新</option></select>

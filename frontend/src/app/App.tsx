@@ -29,6 +29,7 @@ function readDetailLocation(): { runId: string; tab: ExperimentDetailTab } | nul
 }
 
 function currentRoute() {
+  if (globalThis.location?.hash === "#/experiments") return { page: "history" as const, result: null, detail: null, run: null };
   const result = parseResultHash(globalThis.location?.hash ?? "");
   if (result) return { page: "results" as const, result, detail: null, run: null };
   const detail = readDetailLocation();
@@ -64,6 +65,11 @@ export function App() {
         setResultLocation(null);
         setRunLocation(null);
         setPage("experiment-detail");
+      } else if (route?.page === "history") {
+        setDetailLocation(null);
+        setResultLocation(null);
+        setRunLocation(null);
+        setPage("history");
       } else if (page === "experiment-detail" || page === "results" || (page === "run" && runLocation)) {
         setRunLocation(null);
         setPage("history");
@@ -138,6 +144,14 @@ export function App() {
       const runId = status?.run_id ?? resultLocation?.runId;
       if (runId) openResultLocation(runId, status?.status === "failed" ? "运行记录与审计" : "实验结论");
       else setPage("results");
+      return;
+    }
+    if (next === "history") {
+      setResultLocation(null);
+      setDetailLocation(null);
+      setRunLocation(null);
+      setPage("history");
+      history.replaceState(null, "", `${location.pathname}${location.search}#/experiments`);
       return;
     }
     if (next !== "experiment-detail" && (globalThis.location?.hash.startsWith("#/experiments/") || globalThis.location?.hash.startsWith("#/results/"))) {
