@@ -113,11 +113,12 @@ test("Run 保留 DeepSeek 审计字段并统一折叠为高级证据", () => {
 });
 
 test("Results 保持四个 Tab 和工程化结果文案", () => {
+  const resultOverview = readFileSync(new URL("../src/components/results/ResultOverview.tsx", import.meta.url), "utf8");
   for (const tab of ["实验结论", "模型评估", "实验交付", "运行记录与审计"]) {
     assert.ok(results.includes(tab), `Results 缺少 Tab：${tab}`);
   }
   for (const label of ["结果摘要", "主指标最佳模型", "目标达成情况"]) {
-    assert.ok(results.includes(label), `Results 缺少结果文案：${label}`);
+    assert.ok(`${results}\n${resultOverview}`.includes(label), `Results 缺少结果文案：${label}`);
   }
   assert.doesNotMatch(results, /AI 下一步建议|智能结论|生成 LLM 建议/);
 });

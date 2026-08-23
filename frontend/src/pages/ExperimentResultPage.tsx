@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, FileText, RefreshCcw, Trophy } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileText, RefreshCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { PageKey } from "../app/App";
@@ -9,6 +9,7 @@ import { metricLabel, modelLabel, runStatusLabel, searchBudgetLabel, taskTypeLab
 import { describeTechnicalMessage } from "../components/presentation/userFacingError";
 import { EvaluationOverview } from "../components/results/EvaluationOverview";
 import { ExperimentSourceCard } from "../components/results/ExperimentSourceCard";
+import { ResultSummaryPanel } from "../components/results/ResultOverview";
 import { ModelEvaluationPanel } from "../components/results/ModelEvaluationPanel";
 import { parameterRows } from "../components/results/parameterPresentation";
 import { availableResultTabs, initialResultTab, resultTabKey, type ResultTab } from "../components/results/resultNavigation";
@@ -178,14 +179,7 @@ function ConclusionTab({ analysis, result, metric, modelNames, presentation, age
   const best = result.ranking.find((row) => row.model_id === result.best_model) ?? result.ranking[0] ?? null;
   const warnings = analysis?.warnings ?? [];
   return <div className="result-tab-stack">
-    <section className="studio-panel result-conclusion-card result-summary-panel">
-      <div className="studio-section-heading"><div><span className="studio-kicker">结果摘要 · 规则分析</span><h2>实验结论</h2></div><Trophy size={22}/></div>
-      <div className="studio-metric-strip">
-        <Metric label="主指标最佳模型" value={best ? modelLabel(best.model_id, modelNames) : "暂无可用模型"}/>
-        <Metric label="核心指标" value={metricLabel(metric)}/>
-        <Metric label="最佳分数" value={formatScore(best?.score)}/>
-        <Metric label="目标达成情况" value={analysis ? recommendationLabel(analysis.recommendation) : "未设置量化实验目标"}/>
-      </div>
+    <ResultSummaryPanel bestModel={best ? modelLabel(best.model_id, modelNames) : "暂无可用模型"} metric={metricLabel(metric)} score={formatScore(best?.score)} statusLabel="目标达成情况" statusValue={analysis ? recommendationLabel(analysis.recommendation) : "未设置量化实验目标"}>
       <div className="result-summary-notes">
         {agentContext?.session.stop_resolution ? <p><strong>停止原因：</strong>{agentContext.session.stop_resolution.primary_reason}</p> : null}
         {agentContext ? <p><strong>本次优化模式：</strong>{agentContext.session.agent_optimization_mode === "llm_guided" ? "DeepSeek 辅助自动优化" : "规则自动优化"}</p> : null}
@@ -193,7 +187,7 @@ function ConclusionTab({ analysis, result, metric, modelNames, presentation, age
       </div>
       {analysis?.reasons.length ? <section className="insight-section"><h3>主要依据</h3><ul className="insight-list">{analysis.reasons.slice(0, 3).map((item) => <li key={item.code}><CheckCircle2 size={16}/><span>{item.message}</span></li>)}</ul></section> : null}
       <section className="insight-section"><h3>主要风险</h3>{warnings.length ? <ul className="insight-list warning-list">{warnings.slice(0, 3).map((item) => <li key={item.code}><AlertTriangle size={16}/><span>{item.message}</span></li>)}</ul> : <p className="insight-empty">当前分析未识别到需要优先处理的风险。</p>}</section>
-    </section>
+    </ResultSummaryPanel>
     <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">本次结果的比较口径</span><h2>简版实验口径</h2></div></div><div className="studio-metric-strip">
       <Metric label="Dataset" value={presentation?.dataset_name ?? presentation?.dataset_id ?? missingLabel}/>
       <Metric label="Target" value={presentation?.target ?? missingLabel}/>

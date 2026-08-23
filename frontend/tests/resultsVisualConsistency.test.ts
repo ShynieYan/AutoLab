@@ -11,6 +11,7 @@ const evaluation = readFileSync(
   new URL("../src/components/results/ModelEvaluationPanel.tsx", import.meta.url),
   "utf8",
 );
+const overview = readFileSync(new URL("../src/components/results/ResultOverview.tsx", import.meta.url), "utf8");
 
 test("Results 保持四个业务 Tab 并使用统一结果页作用域", () => {
   assert.match(page, /className="studio-page results-page core-console-page"/);
@@ -26,7 +27,7 @@ test("Results 首屏显示轻量运行上下文和工程化结果摘要", () => 
   for (const label of ["运行状态", "最佳模型", "主指标", "Run ID"]) {
     assert.ok(page.includes(`label="${label}"`), `缺少结果上下文：${label}`);
   }
-  assert.match(page, /result-conclusion-card result-summary-panel/);
+  assert.match(overview, /result-conclusion-card result-summary-panel/);
   assert.match(page, /className="result-summary-notes"/);
 });
 

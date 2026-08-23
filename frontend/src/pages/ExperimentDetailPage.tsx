@@ -17,6 +17,8 @@ import type {
 import { HistoricalExperimentSnapshot } from "../components/history/HistoricalExperimentSnapshot";
 import { StepPills } from "../components/StepPills";
 import { FeedbackState } from "../components/feedback/FeedbackState";
+import { ResultRankingTable, ResultSummaryPanel } from "../components/results/ResultOverview";
+import { resultUrl } from "../components/results/resultNavigation";
 
 export type ExperimentDetailTab = "design" | "plan" | "overview" | "results" | "assets" | "reports" | "advisor" | "reproducibility" | "lineage" | "model-package" | "deployment" | "intelligence" | "audit";
 type AssetSection = "reports" | "reproducibility" | "lineage" | "model-package" | "deployment";
@@ -150,7 +152,7 @@ export function ExperimentDetailPage({ runId, initialTab, navigate, changeTab }:
     {errors.base ? <InlineError message={errors.base} /> : null}
 
     {tab === "overview" ? <Overview detail={detail} summary={summary} manifest={manifest} exports={exports} deployment={deployment} /> : null}
-    {tab === "results" ? <Results summary={summary} error={errors.results} onRetry={() => location.reload()} /> : null}
+    {tab === "results" ? <Results runId={runId} summary={summary} error={errors.results} onRetry={() => location.reload()} /> : null}
     {tab === "assets" ? <div className="detail-tab-content experiment-assets-workspace"><nav className="experiment-asset-tabs" aria-label="实验资产分类">{assetSections.map((item) => <button type="button" aria-current={assetSection === item.id ? "page" : undefined} className={assetSection === item.id ? "active" : ""} key={item.id} onClick={() => selectAsset(item.id)}>{item.label}</button>)}</nav>
       {assetSection === "reports" ? <><Reports report={report} busy={busy} error={errors.report ?? errors.reports} onGenerate={generateReport} /><ReportHistory values={reports} /></> : null}
       {assetSection === "reproducibility" ? <RecordCompleteness manifest={manifest} errors={errors} /> : null}
@@ -172,10 +174,10 @@ function Overview({ detail, summary, manifest, exports, deployment }: { detail: 
   </div></section><section className="asset-status-grid"><AssetStatus title="复现证据" state={manifest?.evidence_status === "complete" ? "完整" : "证据不足"} tab="reproducibility" /><AssetStatus title="模型交付包" state={exports.length ? `${exports.length} 个` : "尚未创建"} tab="model-package" /><AssetStatus title="部署验证" state={deployment ? "已有验证记录" : "尚未生成"} tab="deployment" /></section></div>;
 }
 
-function Results({ summary, error, onRetry }: { summary: ExperimentSummaryResponse | null; error?: string | null; onRetry: () => void }) {
+function Results({ runId, summary, error, onRetry }: { runId: string; summary: ExperimentSummaryResponse | null; error?: string | null; onRetry: () => void }) {
   if (!summary) return <ErrorPanel message={error ?? "该实验尚未生成可展示的结果。"} onRetry={onRetry} />;
   const result = summary.result; const best = result.ranking.find((item) => item.model_id === result.best_model) ?? result.ranking[0];
-  return <div className="detail-tab-content"><section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">后端保存结果</span><h2>实验结果</h2></div></div><div className="detail-fact-grid"><Fact label="最佳模型" value={summary.model_display_names?.[result.best_model ?? ""] ?? result.best_model ?? "尚未产生"} /><Fact label="核心指标" value={best?.metric ?? "证据不足"} /><Fact label="最佳分数" value={best ? best.score.toFixed(4) : "尚未产生"} /><Fact label="成功模型" value={result.ranking.length} /></div></section><section className="studio-panel"><h2>模型排行榜</h2>{result.ranking.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>排名</th><th>模型</th><th>指标</th><th>分数</th><th>训练耗时</th></tr></thead><tbody>{result.ranking.map((row) => <tr key={row.model_id}><td>{row.rank}</td><td>{summary.model_display_names?.[row.model_id] ?? row.model_id}</td><td>{row.metric}</td><td>{row.score.toFixed(4)}</td><td>{row.fit_time_sec.toFixed(2)} 秒</td></tr>)}</tbody></table></div> : <Empty text="没有成功完成训练的模型。" />}</section></div>;
+  return <div className="detail-tab-content result-tab-stack"><ResultSummaryPanel bestModel={summary.model_display_names?.[result.best_model ?? ""] ?? result.best_model ?? "尚未产生"} metric={best?.metric ?? "证据不足"} score={best ? best.score.toFixed(4) : "尚未产生"} statusLabel="成功模型" statusValue={String(result.ranking.length)}><p className="studio-note">这里展示本次实验的结果概览；模型评估、实验交付和完整审计记录位于完整 Results 工作台。</p></ResultSummaryPanel><ResultRankingTable result={result} modelNames={summary.model_display_names ?? {}}/><div className="studio-actions detail-bottom-action"><a className="primary-button" href={resultUrl(runId, "实验结论")}>查看完整实验结果</a></div></div>;
 }
 
 function RecordCompleteness({ manifest, errors }: { manifest: ReproducibilityManifest | null; errors: Record<string, string | null> }) {
