@@ -150,6 +150,91 @@ export const runStatusFixture = {
   confirmed_at: "2026-08-19T09:05:00+08:00",
 };
 
+export const runningRunStatusFixture = {
+  ...runStatusFixture,
+  status: "running",
+  current_stage: "model_training",
+  current_model: "extremely_long_model_identifier_for_runtime_layout_validation",
+  completed_models: ["logistic_regression"],
+  failed_models: [],
+  log_lines: [],
+};
+
+export const failedRunStatusFixture = {
+  ...runStatusFixture,
+  status: "failed",
+  current_stage: "unexpected_runtime_stage",
+  current_model: "extremely_long_model_identifier_for_failure_layout_validation",
+  completed_models: ["logistic_regression"],
+  failed_models: ["random_forest", "gradient_boosting"],
+  log_lines: ["模型训练未完成：后端返回的原始失败信息用于验证长文本换行，不推断额外原因。"],
+};
+
+const agentReference = (round: number, score: number) => ({
+  reference_id: `agent-reference-${round}`,
+  round_id: `agent-round-${round}`,
+  run_id: `agent-run-${round}`,
+  model_id: round === 1 ? "random_forest" : "gradient_boosting",
+  metric: "macro_f1",
+  primary_score: score,
+  cv_std: round === 1 ? 0.031 : 0.019,
+  resource_metrics: {},
+  objective_metrics: {},
+  required_objectives_satisfied: round === 2,
+});
+
+export const agentSessionId = "visual-agent-session";
+export const agentSessionFixture = {
+  session: {
+    session_id: agentSessionId,
+    session_version: 4,
+    status: "completed",
+    confirmed_plan_id: confirmedPlan.plan_id,
+    agent_optimization_mode: "llm_guided",
+    llm_provider: "deepseek_glm",
+    llm_model: "deepseek-v4-flash",
+    llm_actions_adopted: 1,
+    llm_consecutive_failures: 0,
+    llm_guidance_disabled: false,
+    goal: {
+      goal_id: "visual-goal",
+      revision: 1,
+      research_purpose: "验证多轮自动优化运行工作台",
+      optimization_template: "performance",
+      dataset_ref: { dataset_id: experimentPlan.dataset_id, dataset_version: "1", target: "target", group: null },
+      objectives: [{ objective_id: "macro-f1", metric: "macro_f1", operator: ">=", target_value: 0.84, priority: "primary", tolerance: 0, aggregation: "mean", reason: "验收目标" }],
+      constraints: [],
+      minimum_primary_delta: 0.005,
+    },
+    authorization: {
+      authorization_id: "visual-authorization",
+      approval_policy: "confirmed",
+      control_mode: "hybrid",
+      permission_envelope: { mutable_fields: ["models", "search_space"], locked_fields: ["target", "metric", "validation"], allowed_actions: ["establish_baseline", "expand_model_candidates"], prohibited_actions: [] },
+      budget_grant: { max_rounds: 3, max_total_trials: 100, max_runtime_minutes: 120, max_consecutive_failures: 2 },
+    },
+    baseline_ref: agentReference(1, 0.8124),
+    current_best_ref: agentReference(2, 0.8516),
+    current_round_id: "agent-round-2",
+    round_ids: ["agent-round-1", "agent-round-2"],
+    budget_consumption: { rounds_used: 2, trials_used: 64, runtime_minutes: 18.4, peak_memory_kb: null, consecutive_failures: 0 },
+    stop_resolution: { primary_reason: "goal_achieved", secondary_reasons: [], terminal: true, evidence: ["target=0.84", "actual=0.8516"] },
+    created_at: "2026-08-19T09:00:00+08:00",
+    started_at: "2026-08-19T09:01:00+08:00",
+    ended_at: "2026-08-19T09:19:24+08:00",
+  },
+  rounds: [
+    { round_id: "agent-round-1", round_number: 1, status: "completed", round_objective: "建立基线", run_id: "agent-run-1", decision_ids: [], action_ids: [], became_current_best: true, trials_consumed: 30, runtime_minutes: 8.1, end_reason: "candidate_promoted", candidate_ref: agentReference(1, 0.8124), comparison_result: null, llm_guidance: null },
+    { round_id: "agent-round-2", round_number: 2, status: "completed", round_objective: "提升宏平均 F1 并降低波动", run_id: "agent-run-2", decision_ids: [], action_ids: [], became_current_best: true, trials_consumed: 34, runtime_minutes: 10.3, end_reason: "goal_achieved", candidate_ref: agentReference(2, 0.8516), comparison_result: null, llm_guidance: { llm_called: true, proposal_generated: true, proposal_id: "visual-proposal", proposal_summary: ["扩大梯度提升模型搜索范围"], policy_gate_result: { passed: true, rejection_reasons: [] }, accepted_deltas: [{ action_type: "expand_model_search_space" }], rejected_deltas: [], accepted_delta_count: 1, rejected_delta_count: 0, adopted_by_agent: true, not_adopted_reason: null, fallback_reason: null, rule_fallback: false, final_decision_source: "llm_guided", candidate_delta: null } },
+  ],
+  decisions: [],
+  actions: [],
+  candidate_plans: [],
+  executable_plans: [],
+  lineage: [],
+  pareto_summary: [],
+};
+
 export const resultFixture = {
   status: "completed",
   experiment_id: experimentPlan.experiment_name,

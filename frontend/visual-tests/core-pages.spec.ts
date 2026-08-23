@@ -1,6 +1,9 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 import {
+  agentSessionFixture,
+  agentSessionId,
+  failedRunStatusFixture,
   historyFixture,
   historyDetailFixture,
   designSnapshotFixture,
@@ -9,6 +12,7 @@ import {
   llmFixture,
   navigationFixture,
   resultFixture,
+  runningRunStatusFixture,
   runStatusFixture,
   setupSessionFixture,
   summaryFixture,
@@ -33,6 +37,16 @@ async function installFixedApi(page: Page) {
     if (path === "/api/settings/llm") return json(route, llmFixture);
     if (path === "/api/workspace/inventory") return json(route, workspaceFixture);
     if (path === `/api/run/${visualRunId}`) return json(route, runStatusFixture);
+    if (path === `/api/agent/sessions/${agentSessionId}`) return json(route, agentSessionFixture);
+    if (/^\/api\/run\/agent-run-[12]$/.test(path)) {
+      const runId = path.endsWith("1") ? "agent-run-1" : "agent-run-2";
+      return json(route, {
+        ...runStatusFixture,
+        run_id: runId,
+        logs: runStatusFixture.log_lines,
+        current_model: runId === "agent-run-1" ? "baseline_logistic_regression" : "optimized_gradient_boosting",
+      });
+    }
     if (path === `/api/run/${visualRunId}/result`) return json(route, resultFixture);
     if (path === `/api/run/${visualRunId}/summary`) return json(route, summaryFixture);
     const evaluationMatch = path.match(new RegExp(`^/api/run/${visualRunId}/evaluation/([^/]+)$`));
@@ -110,7 +124,49 @@ test("详细方案", async ({ page }) => {
 });
 
 test("运行", async ({ page }) => {
+  await expect(page.locator("details.run-evidence-hub")).not.toHaveAttribute("open", "");
+  await expect(page.getByRole("button", { name: "查看实验结果" })).toHaveCount(1);
   await assertStablePage(page, /实验已完成/);
+});
+
+test("单次运行中", async ({ page }) => {
+  await page.route(`**/api/run/${visualRunId}`, (route) => json(route, { ...runningRunStatusFixture, logs: runningRunStatusFixture.log_lines }));
+  await page.goto(`/#/experiments/${visualRunId}/audit`);
+  await expect(page.getByRole("heading", { level: 1, name: /实验正在执行/ })).toBeVisible();
+  await expect(page.locator("details.run-evidence-hub")).not.toHaveAttribute("open", "");
+  await expect(page.getByRole("button", { name: "查看实验结果" })).toHaveCount(0);
+  await assertNoPageOverflow(page);
+  await expect(page).toHaveScreenshot({
+    fullPage: true,
+    mask: [page.locator(".single-run-summary-grid .studio-metric").filter({ hasText: "运行耗时" }).locator("strong")],
+  });
+});
+
+test("单次运行失败", async ({ page }) => {
+  await page.route(`**/api/run/${visualRunId}`, (route) => json(route, { ...failedRunStatusFixture, logs: failedRunStatusFixture.log_lines }));
+  await page.goto(`/#/experiments/${visualRunId}/audit`);
+  await expect(page.getByRole("alert")).toContainText("模型训练未完成");
+  await expect(page.getByRole("button", { name: "查看实验结果" })).toHaveCount(0);
+  await expect(page.locator("details.run-evidence-hub")).not.toHaveAttribute("open", "");
+  await assertStablePage(page, /实验运行失败/);
+});
+
+test("Agent 多轮运行完成", async ({ page }) => {
+  await page.route(`**/api/experiments/${visualRunId}/design-snapshot`, (route) =>
+    json(route, {
+      ...designSnapshotFixture,
+      execution_mode: "agent_optimization",
+      agent_session: agentSessionFixture.session,
+      agent_match: "exact_run",
+    }),
+  );
+  await page.goto(`/#/experiments/${visualRunId}/audit`);
+  await expect(page.getByRole("heading", { level: 1, name: /自动优化已结束/ })).toBeVisible();
+  await expect(page.locator(".agent-process-step")).toHaveCount(6);
+  await expect(page.locator("details.agent-evidence-hub")).not.toHaveAttribute("open", "");
+  await expect(page.getByRole("button", { name: "查看实验结果" })).toHaveCount(1);
+  await assertNoPageOverflow(page);
+  await expect(page).toHaveScreenshot({ fullPage: true });
 });
 
 test("结果", async ({ page }) => {
