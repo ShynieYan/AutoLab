@@ -49,10 +49,11 @@ test("technical package evidence is collapsed by default", () => {
   assert.match(results, /生成器版本/);
 });
 
-test("report formats explain their audience and limitations", () => {
-  assert.match(results, /适合浏览器阅读和汇报/);
-  assert.match(results, /适合技术文档或知识库/);
-  assert.match(results, /适合系统读取和审计/);
+test("report entry only generates structured HTML and keeps safety limitations", () => {
+  assert.match(results, /生成 HTML 实验报告/);
+  assert.match(results, /HTML（可离线打开）/);
+  assert.match(results, /模型性能、训练耗时、评估与证据/);
+  assert.doesNotMatch(results, /生成 Markdown|生成 JSON 证据包/);
   assert.match(results, /实验报告不是临床有效性报告、法规合规报告或目标设备测试报告/);
 });
 

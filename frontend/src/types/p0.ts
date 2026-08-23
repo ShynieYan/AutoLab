@@ -1050,6 +1050,18 @@ export type AlgorithmReportManifest = {
   generated_at: string;
   generated_by: "rule" | "llm_draft";
   report_format: "html" | "markdown" | "json";
+  content_sections?: {
+    basic?: { run_id?: string; experiment_name?: string; schema_version?: string; report_id?: string; generated_at?: string };
+    experiment?: Record<string, unknown>;
+    leaderboard?: {
+      best_model?: string | null;
+      rows?: Array<{ rank?: number; model_id?: string; model_name?: string; metric?: string; score?: number | null; fit_time_sec?: number | null; is_best?: boolean }>;
+    };
+    best_model_evaluation?: { status?: string; model_id?: string | null; model_name?: string; task_type?: string; primary_metric?: string; prediction_coverage?: { original_count?: number; predicted_count?: number }; warnings?: Array<{ code?: string; message?: string; severity?: string }> };
+    evidence_completeness?: { overall_status?: string; items?: Array<{ label?: string; status?: string }>; limitations?: string[] };
+    limitations?: string[];
+    [key: string]: unknown;
+  };
   limitations: string[];
   checksum: string;
   file_path: string;

@@ -5459,11 +5459,26 @@ code {
 .comparison-insights { border-top:1px solid #e0e8ef; }
 .comparison-insights summary { display:flex; min-height:44px; align-items:center; cursor:pointer; font-weight:700; }
 .comparison-insights ul { margin:0 0 4px; padding:0 0 0 20px; color:#53677d; }
+.report-overview { display:grid; gap:16px; min-width:0; margin-top:18px; padding-top:18px; border-top:1px solid #dfe8ef; }
+.report-overview-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.report-overview-summary > div { min-width:0; padding:12px 14px; border:1px solid #dbe5ed; border-radius:10px; background:#f8fafc; }
+.report-overview-summary span { display:block; margin-bottom:4px; color:#64768a; font-size:12px; font-weight:700; }
+.report-overview-summary strong { display:block; overflow-wrap:anywhere; }
+.report-ranking-preview { min-width:0; }
+.report-ranking-preview h3 { margin:0 0 10px; }
+.report-ranking-preview table { width:100%; min-width:680px; table-layout:fixed; }
+.report-ranking-preview th,.report-ranking-preview td { vertical-align:middle; overflow-wrap:anywhere; }
+.report-ranking-preview td strong { display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+.report-ranking-preview td small { display:block; margin-top:3px; color:#0b8b91; font-weight:700; }
+.report-ranking-preview .numeric-cell { font-variant-numeric:tabular-nums; text-align:right; }
+.report-download-action { margin-top:0; }
+.legacy-report { padding-top:0; border-top:0; }
 
 @media (max-width: 1024px) {
   .comparison-checks { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .comparison-result-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .comparison-result-grid > aside { grid-column:1 / -1; }
+  .report-overview-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 
 @media (max-width: 760px) {
@@ -5472,6 +5487,7 @@ code {
   .comparison-result-grid > aside { grid-column:auto; }
   .comparison-design .table-wrap { overflow-x:auto; }
   .comparison-design table { min-width:680px; }
+  .report-overview-summary { grid-template-columns:1fr; }
 }
 .history-empty { padding:50px 20px; text-align:center; border:1px dashed #cbdde5; border-radius:14px; color:#64748b; }
 .history-skeleton { display:grid; gap:8px; padding:12px 0; }.history-skeleton span { height:58px; border-radius:10px; background:#edf4f6; }

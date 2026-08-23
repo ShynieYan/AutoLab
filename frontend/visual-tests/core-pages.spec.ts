@@ -13,6 +13,7 @@ import {
   llmFixture,
   navigationFixture,
   resultFixture,
+  reportFixture,
   runningRunStatusFixture,
   runStatusFixture,
   setupSessionFixture,
@@ -72,6 +73,7 @@ async function installFixedApi(page: Page) {
       });
     }
     if (path === "/api/settings/model-capabilities") return json(route, { items: [] });
+    if (path === `/api/runs/${visualRunId}/reports`) return json(route, route.request().method() === "POST" ? reportFixture : [reportFixture]);
     if (path.endsWith("/reports") || path.endsWith("/exports") || path.endsWith("/suggestions") || path.endsWith("/code-previews")) return json(route, []);
     if (path.includes("reproducibility-manifest") || path.includes("deployment-validation")) return json(route, { detail: "视觉回归固定数据未提供该高级证据。" }, 404);
     return json(route, { detail: `未配置的视觉回归接口：${path}` }, 404);
@@ -182,6 +184,16 @@ test("结果", async ({ page }) => {
   await page.getByText("结果", { exact: true }).first().click();
   await expect(page.getByRole("tab")).toHaveCount(4);
   await assertStablePage(page, /视觉回归_超长分类实验名称/);
+});
+
+test("结构化 HTML 报告预览", async ({ page }) => {
+  await page.getByText("结果", { exact: true }).first().click();
+  await page.getByRole("tab", { name: "实验交付" }).click();
+  await expect(page.getByText("结构化 HTML 已生成")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "模型性能与训练耗时" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "下载 HTML 实验报告" })).toBeVisible();
+  await expect(page).toHaveScreenshot("structured-report-preview.png", { fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test("模型评估", async ({ page }) => {

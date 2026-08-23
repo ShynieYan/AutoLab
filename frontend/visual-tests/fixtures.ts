@@ -362,6 +362,34 @@ export const summaryFixture = {
   model_display_names: { logistic_regression: "逻辑回归分类器", random_forest: "随机森林分类器", gradient_boosting: "梯度提升分类器" },
 };
 
+export const reportFixture = {
+  schema_version: "1.0",
+  report_id: "report_1234567890abcdef1234567890abcdef",
+  run_id: visualRunId,
+  generated_at: "2026-08-23T10:30:00+08:00",
+  generated_by: "rule",
+  report_format: "html",
+  content_sections: {
+    basic: { run_id: visualRunId, experiment_name: experimentPlan.experiment_name, schema_version: "2.0" },
+    experiment: { task_type: "classification", dataset: experimentPlan.filename, target: "target", metric: "macro_f1", validation: "stratified_k_fold" },
+    leaderboard: {
+      best_model: "random_forest",
+      rows: [
+        { rank: 1, model_id: "random_forest", model_name: "随机森林分类器", metric: "macro_f1", score: 0.8421, fit_time_sec: 1.25, is_best: true },
+        { rank: 2, model_id: "logistic_regression", model_name: "逻辑回归分类器", metric: "macro_f1", score: 0.8042, fit_time_sec: 0.18, is_best: false },
+        { rank: 3, model_id: "gradient_boosting", model_name: "具有较长名称的梯度提升分类器视觉回归模型", metric: "macro_f1", score: 0.7988, fit_time_sec: 2.42, is_best: false },
+      ],
+    },
+    best_model_evaluation: { status: "recorded", model_id: "random_forest", model_name: "随机森林分类器", task_type: "binary_classification", primary_metric: "macro_f1", prediction_coverage: { original_count: 40, predicted_count: 40 }, warnings: [] },
+    evidence_completeness: { overall_status: "complete", items: [{ label: "已确认方案", status: "recorded" }], limitations: [] },
+    limitations: ["本报告不代表临床有效性。"],
+  },
+  limitations: ["本报告不代表临床有效性。", "本报告不代表监管合规。", "本报告不代表目标设备实测通过。"],
+  checksum: "abc123",
+  file_path: "[redacted]",
+  file_size_bytes: 12345,
+};
+
 const historyNames = [
   experimentPlan.experiment_name,
   "uat_regression_20260818",
