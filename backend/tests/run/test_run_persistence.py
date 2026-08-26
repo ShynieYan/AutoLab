@@ -66,7 +66,7 @@ def test_persisted_run_record_contains_no_dataset_rows(tmp_path) -> None:
 
     assert '"preview"' not in payload
     assert '"P0"' not in payload
-    assert '"阳性"' not in payload
+    assert '"positive_label": "阳性"' in payload
 
 
 def test_results_summary_context_is_restored_from_persisted_run(tmp_path, monkeypatch) -> None:

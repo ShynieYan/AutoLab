@@ -12,6 +12,7 @@ const evaluation = readFileSync(
   "utf8",
 );
 const overview = readFileSync(new URL("../src/components/results/ResultOverview.tsx", import.meta.url), "utf8");
+const comparison = readFileSync(new URL("../src/components/results/ModelComparisonSection.tsx", import.meta.url), "utf8");
 
 test("Results 保持四个业务 Tab 并使用统一结果页作用域", () => {
   assert.match(page, /className="studio-page results-page core-console-page"/);
@@ -35,7 +36,7 @@ test("Results 统一字段字体、排行榜表格和交付步骤卡", () => {
   assert.match(styles, /\.results-page \.studio-metric strong \{[\s\S]*font-size: 14px/);
   assert.match(styles, /\.results-page \.studio-section-heading h2,[\s\S]*font-size: 18px/);
   assert.match(styles, /\.results-page \.numeric-cell \{[\s\S]*text-align: right/);
-  assert.match(page, /className="studio-panel results-ranking-panel"/);
+  assert.match(comparison, /className="studio-panel results-ranking-panel"/);
   assert.equal((page.match(/delivery-step-card/g) ?? []).length, 4);
 });
 
@@ -62,7 +63,9 @@ test("模型详细评估随详情展开自动加载且不显示冗余加载按�
 test("最佳模型优先展示评估并将参数表降为辅助折叠内容", () => {
   assert.ok(page.indexOf("<ModelEvaluationPanel") < page.indexOf('className="model-parameter-disclosure"'));
   assert.match(page, /open=\{isBest\}/);
-  assert.match(evaluation, /分类报告（逐类别 Precision \/ Recall \/ F1）/);
+  assert.match(evaluation, /<ConfusionMatrixHeatmap/);
+  assert.match(evaluation, /title="分类报告"/);
+  assert.doesNotMatch(evaluation, /逐类别 Precision \/ Recall \/ F1 与样本数/);
   assert.match(evaluation, /<summary>查看混淆矩阵原始数据<\/summary>/);
   assert.match(styles, /\.evaluation-table \{[\s\S]*overflow-x: auto/);
   assert.match(styles, /\.model-detail-content \{[^}]*min-width: 0/);

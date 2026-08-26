@@ -3,10 +3,10 @@ import math
 from sklearn.metrics import accuracy_score, f1_score, mean_absolute_error, mean_squared_error, r2_score
 
 
-def evaluate_classification(y_true, y_pred, metric: str) -> float:
+def evaluate_classification(y_true, y_pred, metric: str, positive_label=None) -> float:
     if metric == "f1":
         labels = sorted(set(y_true))
-        pos_label = labels[-1] if labels else 1
+        pos_label = positive_label if positive_label in labels else (labels[-1] if labels else 1)
         return float(f1_score(y_true, y_pred, average="binary", pos_label=pos_label))
     if metric == "macro_f1":
         return float(f1_score(y_true, y_pred, average="macro"))

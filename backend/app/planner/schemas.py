@@ -18,6 +18,7 @@ class PlanReason(BaseModel):
 class PlanTask(BaseModel):
     task_type: Literal["classification", "regression"]
     subtype: Optional[str] = None
+    positive_label: Optional[str] = None
     reasons: list[PlanReason] = Field(default_factory=list)
 
 

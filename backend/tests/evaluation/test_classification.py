@@ -25,6 +25,17 @@ def test_string_labels_without_positive_still_generate_macro_metrics() -> None:
     assert "POSITIVE_LABEL_UNAVAILABLE" in _codes(warnings)
 
 
+def test_string_labels_use_score_class_order_when_available() -> None:
+    evaluation, warnings = calculate_classification_evaluation(
+        ["no", "yes", "yes"], ["no", "no", "yes"], "binary_classification",
+        [[0.9, 0.1], [0.6, 0.4], [0.1, 0.9]], "predict_proba", ["no", "yes"],
+    )
+    assert evaluation.positive_label == "yes"
+    assert evaluation.positive_label_source == "model_class_order"
+    assert evaluation.roc_curve is not None
+    assert not warnings
+
+
 def test_explicit_string_positive_enables_decision_curve() -> None:
     evaluation, _ = calculate_classification_evaluation(["control", "case", "case"], ["control", "case", "control"], "binary_classification", [-1.0, 2.0, 0.2], "decision_function", positive_label="case")
     assert evaluation.positive_label_source == "user"
@@ -49,4 +60,24 @@ def test_three_class_metrics_have_stable_first_seen_order_and_zero_division() ->
     assert evaluation.labels == ["b", "a", "c"]
     assert len(evaluation.confusion_matrix.matrix) == 3
     assert evaluation.class_metrics[2].precision == 0
-    assert "MULTICLASS_CURVES_DEFERRED" in _codes(warnings)
+    assert evaluation.roc_curve is None
+    assert "CLASSIFICATION_SCORE_UNAVAILABLE" in _codes(warnings)
+
+
+def test_three_class_probability_scores_generate_micro_average_curves() -> None:
+    evaluation, warnings = calculate_classification_evaluation(
+        ["b", "a", "c", "a", "b", "c"],
+        ["b", "a", "c", "b", "b", "a"],
+        "multiclass_classification",
+        [[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.2, 0.7], [0.5, 0.4, 0.1], [0.7, 0.2, 0.1], [0.2, 0.5, 0.3]],
+        "predict_proba",
+        ["b", "a", "c"],
+    )
+    assert evaluation.roc_status == "available"
+    assert evaluation.pr_status == "available"
+    assert evaluation.roc_curve is not None
+    assert evaluation.precision_recall_curve is not None
+    assert evaluation.roc_curve.positive_label == "micro-average"
+    assert evaluation.roc_auc is not None
+    assert evaluation.pr_auc is not None
+    assert not warnings

@@ -40,12 +40,24 @@ def test_all_available_classification_models_really_run_and_rank(tmp_path: Path)
     pd.DataFrame({"x1": x1, "x2": x2, "target": target}).to_csv(path, index=False)
     model_ids = [item.model_id for item in list_model_specs("classification", available_only=True)]
 
-    result = run_config_with_artifacts(_classification_config(path, model_ids), tmp_path / "classification.yaml").result
+    bundle = run_config_with_artifacts(_classification_config(path, model_ids), tmp_path / "classification.yaml")
+    result = bundle.result
 
     ranked = {item.model_id for item in result.ranking}
     assert len(ranked) >= 5
     assert ranked == set(model_ids)
     assert not result.failed_models
+    assert set(bundle.artifacts) == set(model_ids)
+    for artifact in bundle.artifacts.values():
+        assert artifact.classification is not None
+        assert artifact.classification.confusion_matrix.matrix
+        assert artifact.classification.class_metrics
+        assert artifact.classification.roc_status == "available"
+        assert artifact.classification.pr_status == "available"
+        assert artifact.classification.roc_curve is not None
+        assert artifact.classification.precision_recall_curve is not None
+        assert artifact.fold_stability.status == "available"
+        assert artifact.prediction_coverage.complete_oof is True
     if get_model_spec("xgboost_classifier", "classification").available:
         assert "xgboost_classifier" in ranked
 
@@ -61,14 +73,46 @@ def test_all_available_regression_models_really_run_and_rank(tmp_path: Path) -> 
     config = _regression_config(path, model_ids)
     config.dataset.rows = 90
 
-    result = run_config_with_artifacts(config, tmp_path / "regression.yaml").result
+    bundle = run_config_with_artifacts(config, tmp_path / "regression.yaml")
+    result = bundle.result
 
     ranked = {item.model_id for item in result.ranking}
     assert len(ranked) >= 4
     assert ranked == set(model_ids)
     assert not result.failed_models
+    assert set(bundle.artifacts) == set(model_ids)
+    for artifact in bundle.artifacts.values():
+        assert artifact.regression is not None
+        assert artifact.regression.points
+        assert artifact.regression.sample_metadata.display_count > 0
+        assert artifact.residual_summary is not None
+        assert artifact.prediction_coverage.complete_oof is True
     if get_model_spec("xgboost_regressor", "regression").available:
         assert "xgboost_regressor" in ranked
+
+
+def test_all_available_multiclass_models_generate_micro_average_curves(tmp_path: Path) -> None:
+    path = tmp_path / "multiclass.csv"
+    rng = np.random.RandomState(24)
+    x1 = rng.normal(size=90)
+    x2 = rng.normal(size=90)
+    target = np.asarray(["a", "b", "c"] * 30)
+    pd.DataFrame({"x1": x1, "x2": x2, "target": target}).to_csv(path, index=False)
+    model_ids = [item.model_id for item in list_model_specs("classification", available_only=True)]
+
+    bundle = run_config_with_artifacts(
+        _classification_config(path, model_ids, subtype="multiclass"),
+        tmp_path / "multiclass.yaml",
+    )
+
+    assert not bundle.result.failed_models
+    for artifact in bundle.artifacts.values():
+        assert artifact.classification is not None
+        assert artifact.classification.roc_status == "available"
+        assert artifact.classification.pr_status == "available"
+        assert artifact.classification.roc_curve is not None
+        assert artifact.classification.precision_recall_curve is not None
+        assert artifact.classification.roc_curve.positive_label == "micro-average"
 
 
 def test_flash_limit_marks_oversized_model_but_preserves_performance_result(tmp_path: Path) -> None:

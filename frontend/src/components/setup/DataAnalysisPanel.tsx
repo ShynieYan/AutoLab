@@ -63,7 +63,7 @@ export function DataAnalysisPanel({
           <FileUp size={28} />
           <strong>{uploading ? "正在读取数据…" : "选择 CSV 或 XLSX 数据文件"}</strong>
           <span>上传完成后自动执行结构化数据分析，不会生成聊天式回答。</span>
-          <input type="file" accept=".csv,.xlsx,.xls" disabled={uploading || loading} onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file); }} />
+          <input type="file" accept=".csv,.xlsx" disabled={uploading || loading} onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file); }} />
         </label>
         {dataset ? <div className="dataset-file-line"><Database size={16} /><strong>{dataset.filename}</strong><span>{dataset.rows} 行 · {dataset.columns} 列</span><button className="text-button" type="button" onClick={() => void openPreview()}><Eye size={15}/>预览数据</button></div> : null}
       </section>

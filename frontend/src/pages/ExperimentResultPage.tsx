@@ -7,10 +7,10 @@ import { StepPills } from "../components/StepPills";
 import { FeedbackState } from "../components/feedback/FeedbackState";
 import { metricLabel, modelLabel, runStatusLabel, searchBudgetLabel, taskTypeLabel, validationLabel } from "../components/presentation/displayLabels";
 import { describeTechnicalMessage } from "../components/presentation/userFacingError";
-import { EvaluationOverview } from "../components/results/EvaluationOverview";
 import { ExperimentSourceCard } from "../components/results/ExperimentSourceCard";
 import { ResultSummaryPanel } from "../components/results/ResultOverview";
 import { ModelEvaluationPanel } from "../components/results/ModelEvaluationPanel";
+import { ModelComparisonSection } from "../components/results/ModelComparisonSection";
 import { ReportOverview } from "../components/results/ReportOverview";
 import { parameterRows } from "../components/results/parameterPresentation";
 import { availableResultTabs, initialResultTab, resultTabKey, type ResultTab } from "../components/results/resultNavigation";
@@ -208,29 +208,24 @@ function EvaluationTab({ runId, result, summary, metric: _metric }: { runId: str
   useEffect(() => {
     if (bestModel && !evaluationArtifactsByModel[bestModel] && !evaluationArtifactLoadingByModel[bestModel] && !evaluationArtifactErrorByModel[bestModel]) void workflowStore.loadEvaluationArtifact(runId, bestModel);
   }, [bestModel, evaluationArtifactsByModel, evaluationArtifactErrorByModel, evaluationArtifactLoadingByModel, runId]);
-  const taskType = summary?.run.presentation?.task_type ?? summary?.evaluation_summary?.models[0]?.task_type ?? "classification";
-  const regression = String(taskType).includes("regression");
-  const firstMetricLabel = regression ? "RMSE" : "Macro F1";
-  const secondMetricLabel = regression ? "MAE" : "Accuracy";
   const validationReport = result.metrics._validation as { strategy?: string; display_name?: string; group_column?: string; fold_count?: number; warnings?: string[] } | undefined;
+  const openModelDetail = (modelId: string) => {
+    const target = document.getElementById(`model-detail-${modelId}`) as HTMLDetailsElement | null;
+    if (target) { target.open = true; target.scrollIntoView({ block: "start" }); }
+    void workflowStore.loadEvaluationArtifact(runId, modelId);
+  };
   return <div className="result-tab-stack">
+    <ModelComparisonSection comparison={summary?.model_comparison ?? null} result={result} modelNames={summary?.model_display_names ?? {}} onOpenModel={openModelDetail}/>
     {validationReport?.strategy === "leave_one_group_out" ? <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">验证设计</span><h2>{validationReport.display_name ?? "留一组交叉验证 / Leave-One-Group-Out"}</h2></div></div><div className="studio-metric-strip"><Metric label="Group 字段" value={validationReport.group_column ?? "未记录"}/><Metric label="实际 Fold 数" value={validationReport.fold_count ?? "未记录"}/></div><p className="studio-note">每个 Group 依次作为验证集，其余 Group 用于训练；该策略未被降级。</p>{validationReport.warnings?.map((warning) => <div className="studio-alert warning" key={warning}>{warning}</div>)}</section> : null}
-    <section className="studio-panel results-ranking-panel">
-      <div className="studio-section-heading"><div><span className="studio-kicker">真实训练结果</span><h2>模型排行榜</h2></div></div>
-      {result.ranking.length ? <div className="table-wrap studio-table-card evaluation-ranking"><table><thead><tr><th>排名</th><th>模型</th><th className="numeric-cell">{firstMetricLabel}</th><th className="numeric-cell">{secondMetricLabel}</th><th className="numeric-cell">CV均值</th><th className="numeric-cell">CV标准差</th><th className="numeric-cell">训练耗时</th><th>状态</th></tr></thead><tbody>
-        {result.ranking.map((row) => { const scalar = summary?.evaluation_summary?.models.find((item) => item.model_id === row.model_id)?.scalar_metrics ?? {}; const stats = foldStats(result.metrics[row.model_id]?.best_fold_scores); const first = regression ? scalar.rmse : scalar.macro_f1 ?? (row.metric === "macro_f1" ? row.score : null); const second = regression ? scalar.mae : scalar.accuracy; const isBest = row.model_id === result.best_model; return <tr className={isBest ? "best-model-row" : undefined} key={row.model_id}><td className="numeric-cell">{row.rank}</td><td><strong>{modelLabel(row.model_id, summary?.model_display_names)}</strong></td><td className="numeric-cell">{formatScore(first)}</td><td className="numeric-cell">{formatScore(second)}</td><td className="numeric-cell">{formatScore(stats.mean ?? row.score)}</td><td className="numeric-cell">{formatScore(stats.std)}</td><td className="numeric-cell">{row.fit_time_sec.toFixed(2)} 秒</td><td><span className={`studio-status-pill ${isBest ? "success" : "neutral"}`}>{isBest ? "最佳模型" : "完成"}</span></td></tr>; })}
-      </tbody></table></div> : <p className="insight-empty">没有成功完成训练的模型。</p>}
-    </section>
     <FlashConstraintResult result={result} modelNames={summary?.model_display_names ?? {}}/>
     <section className="studio-panel"><p className="studio-note">如需生成实验报告、模型包、部署验证或代码草案，请前往“实验交付”。</p></section>
-    <section className="studio-panel"><div className="studio-section-heading"><div><span className="studio-kicker">交叉验证</span><h2>验证稳定性</h2></div></div><div className="validation-stability-list">{result.ranking.map((row) => { const scores = numericScores(result.metrics[row.model_id]?.best_fold_scores); const stats = foldStats(scores); return <article key={row.model_id}><strong>{modelLabel(row.model_id, summary?.model_display_names)}</strong><span>Mean {formatScore(stats.mean)}</span><span>Std {formatScore(stats.std)}</span><div>{scores.map((score, index) => <small key={index}>Fold {index + 1}：{formatScore(score)}</small>)}</div></article>; })}</div></section>
-    <EvaluationOverview summary={summary?.evaluation_summary ?? null}/>
     {result.ranking.map((row) => {
       const light = summary?.evaluation_summary?.models.find((item) => item.model_id === row.model_id) ?? null;
       const params = parameterRows(row.best_params);
       const isBest = row.model_id === result.best_model;
       return <details
         className={`studio-panel model-detail-disclosure ${isBest ? "best-model-detail" : ""}`}
+        id={`model-detail-${row.model_id}`}
         open={isBest}
         key={row.model_id}
         onToggle={(event) => {
@@ -241,7 +236,7 @@ function EvaluationTab({ runId, result, summary, metric: _metric }: { runId: str
       >
         <summary><span><small>{isBest ? "最佳模型" : `排名第 ${row.rank}`}</small><strong title={modelLabel(row.model_id, summary?.model_display_names)}>{modelLabel(row.model_id, summary?.model_display_names)}</strong></span><span>评估与参数详情</span></summary>
         <div className="model-detail-content">
-          <ModelEvaluationPanel modelId={row.model_id} summary={light} response={evaluationArtifactsByModel[row.model_id] ?? null} loading={evaluationArtifactLoadingByModel[row.model_id] ?? false} error={evaluationArtifactErrorByModel[row.model_id] ?? null} onLoad={() => void workflowStore.loadEvaluationArtifact(runId, row.model_id)}/>
+          <ModelEvaluationPanel modelId={row.model_id} isBest={isBest} summary={light} response={evaluationArtifactsByModel[row.model_id] ?? null} loading={evaluationArtifactLoadingByModel[row.model_id] ?? false} error={evaluationArtifactErrorByModel[row.model_id] ?? null} onLoad={() => void workflowStore.loadEvaluationArtifact(runId, row.model_id)}/>
           <details className="model-parameter-disclosure">
             <summary>查看最佳参数</summary>
             {params.length ? <div className="table-wrap studio-table-card"><table><thead><tr><th>参数</th><th>取值</th></tr></thead><tbody>{params.map((item) => <tr key={item.name}><td><code>{item.name}</code></td><td>{item.value}</td></tr>)}</tbody></table></div> : <p className="studio-note">该模型没有保存可展示的最佳参数。</p>}
@@ -510,8 +505,6 @@ function EmptyState({ navigate, failed = false }: { navigate: (page: PageKey) =>
 
 function Metric({ label, value }: { label: string; value: string | number }) { return <div className="studio-metric"><span>{label}</span><strong>{value}</strong></div>; }
 function formatScore(value?: number | null) { return typeof value === "number" && Number.isFinite(value) ? value.toFixed(4) : "暂无"; }
-function numericScores(value: unknown) { return Array.isArray(value) ? value.filter((item): item is number => typeof item === "number" && Number.isFinite(item)) : []; }
-function foldStats(value: unknown) { const scores = numericScores(value); if (!scores.length) return { mean: null, std: null }; const mean = scores.reduce((sum, item) => sum + item, 0) / scores.length; const std = Math.sqrt(scores.reduce((sum, item) => sum + (item - mean) ** 2, 0) / scores.length); return { mean, std }; }
 function recommendationLabel(value: AnalysisReport["recommendation"]) { return ({ save_model: "建议保存模型", accept_with_warning: "满足性能要求，但需关注风险", optimize: "建议继续优化", review_risk: "建议先复核风险", no_valid_model: "暂无有效模型" } as Record<string, string>)[value]; }
 function resourceSummary(value?: Record<string, unknown>) { if (!value || !Object.keys(value).length) return "未记录"; const flash = value.flash_limit_enabled ? `Flash ${value.flash_limit_kb ?? "?"} KB` : "Flash 未限制"; return `${flash}；RAM ${value.ram_limit_enabled ? `${value.ram_limit_kb ?? "?"} KB` : "未启用"}`; }
 function measurementLabel(value: { status: string; value?: number | null; unit?: string | null }) {

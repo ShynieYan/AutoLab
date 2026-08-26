@@ -20,7 +20,7 @@ def test_service_builds_regression_artifact() -> None:
     assert artifact.scalar_metrics["rmse"] == artifact.regression.rmse
 
 
-def test_light_artifact_omits_heavy_display_data_but_keeps_metrics() -> None:
+def test_light_artifact_keeps_bounded_display_evidence_and_metrics() -> None:
     classification = build_evaluation_artifact(
         "logistic_regression", 1, "binary_classification", "stratified_k_fold", "f1",
         binary_oof(), "predict_proba", detail_level="light",
@@ -33,13 +33,15 @@ def test_light_artifact_omits_heavy_display_data_but_keeps_metrics() -> None:
     assert classification.classification is not None
     assert classification.classification.confusion_matrix.matrix
     assert classification.classification.roc_auc is not None
-    assert classification.classification.roc_curve is None
-    assert classification.classification.precision_recall_curve is None
+    assert classification.classification.roc_curve is not None
+    assert classification.classification.precision_recall_curve is not None
+    assert classification.classification.roc_status == "available"
     assert regression.regression is not None
     assert regression.scalar_metrics["rmse"] == regression.regression.rmse
-    assert regression.regression.points == []
+    assert regression.regression.points
     assert regression.regression.sample_metadata.original_count > 0
-    assert regression.regression.sample_metadata.display_count == 0
+    assert regression.regression.sample_metadata.display_count > 0
+    assert regression.regression.sample_metadata.display_count <= 300
 
 
 def test_service_rejects_display_name_format() -> None:

@@ -64,6 +64,18 @@ def _write_regression_csv(path: Path) -> None:
     pd.DataFrame({"x1": values, "x2": values % 11, "target": values * 1.5 - 4}).to_csv(path, index=False)
 
 
+def test_xlsx_dataset_runs_through_the_same_training_pipeline(tmp_path: Path) -> None:
+    path = tmp_path / "binary.xlsx"
+    values = np.arange(36, dtype=float)
+    pd.DataFrame({"x1": values, "x2": values % 5, "target": (values % 2).astype(int)}).to_excel(path, index=False)
+    bundle = runner.run_config_with_artifacts(
+        _classification_config(path, ["logistic_regression"]),
+        tmp_path / "experiment.yaml",
+    )
+    assert bundle.result.status == "completed"
+    assert bundle.artifacts["logistic_regression"].prediction_coverage.complete_oof is True
+
+
 def test_old_runner_entry_returns_unchanged_result_and_bundle_has_best_trial_oof(tmp_path: Path, monkeypatch) -> None:
     csv_path = tmp_path / "binary.csv"
     _write_binary_csv(csv_path)
@@ -90,17 +102,24 @@ def test_old_runner_entry_returns_unchanged_result_and_bundle_has_best_trial_oof
         if model_id != bundle.result.best_model:
             assert artifact.detail_level == "light"
             assert artifact.classification is not None
-            assert artifact.classification.roc_curve is None
+            assert artifact.classification.roc_curve is not None
+            assert artifact.classification.precision_recall_curve is not None
+            assert artifact.classification.roc_status == "available"
         trial = bundle.result.metrics[model_id]["trials"][int(artifact.trial_id) - 1]
         assert trial["params"] == bundle.result.metrics[model_id]["best_params"]
         assert artifact.prediction_coverage.complete_oof is True
         assert artifact.prediction_coverage.predicted_count == 36
+        assert artifact.resources.inference_status == "available"
+        assert artifact.resources.inference_benchmark_samples == 1
+        assert artifact.resources.inference_benchmark_repeats == 50
+        assert artifact.resources.inference_latency_median_ms >= 0
+        assert artifact.resources.inference_latency_p95_ms >= artifact.resources.inference_latency_median_ms
     serialized = bundle.model_dump(mode="json")
     assert "best_oof" not in str(serialized)
     assert "pipeline" not in str(serialized).lower()
 
 
-def test_multiclass_runner_builds_real_confusion_matrix_without_curves(tmp_path: Path) -> None:
+def test_multiclass_runner_builds_real_confusion_matrix_and_micro_average_curves(tmp_path: Path) -> None:
     csv_path = tmp_path / "multiclass.csv"
     _write_multiclass_csv(csv_path)
     bundle = runner.run_config_with_artifacts(
@@ -113,11 +132,13 @@ def test_multiclass_runner_builds_real_confusion_matrix_without_curves(tmp_path:
     assert artifact.classification is not None
     assert artifact.classification.labels == ["a", "b", "c"]
     assert sum(map(sum, artifact.classification.confusion_matrix.matrix)) == 36
-    assert artifact.classification.roc_curve is None
-    assert artifact.classification.precision_recall_curve is None
+    assert artifact.classification.roc_curve is not None
+    assert artifact.classification.precision_recall_curve is not None
+    assert artifact.classification.roc_curve.positive_label == "micro-average"
+    assert artifact.classification.roc_status == "available"
 
 
-def test_binary_string_labels_do_not_guess_positive_class(tmp_path: Path) -> None:
+def test_binary_string_labels_use_model_class_order_for_positive_class(tmp_path: Path) -> None:
     csv_path = tmp_path / "binary-strings.csv"
     values = np.arange(36, dtype=float)
     pd.DataFrame({
@@ -132,10 +153,11 @@ def test_binary_string_labels_do_not_guess_positive_class(tmp_path: Path) -> Non
 
     artifact = bundle.artifacts["logistic_regression"]
     assert artifact.classification is not None
-    assert artifact.classification.positive_label is None
-    assert artifact.classification.roc_auc is None
-    assert artifact.classification.pr_auc is None
-    assert "POSITIVE_LABEL_UNAVAILABLE" in {warning.code for warning in artifact.warnings}
+    assert artifact.classification.positive_label is not None
+    assert artifact.classification.positive_label_source == "model_class_order"
+    assert artifact.classification.roc_auc is not None
+    assert artifact.classification.pr_auc is not None
+    assert artifact.classification.roc_curve is not None
 
 
 def test_regression_global_best_full_points_are_capped_and_other_model_is_light(tmp_path: Path) -> None:
@@ -154,11 +176,15 @@ def test_regression_global_best_full_points_are_capped_and_other_model_is_light(
     assert best.regression.sample_metadata.original_count == 1602
     assert all(best.scalar_metrics[name] is not None for name in ("mae", "mse", "rmse", "r2"))
     assert all(point.residual == point.true_value - point.predicted_value for point in best.regression.points)
+    assert best.residual_summary is not None
+    assert best.learning_curve.status == "available"
+    assert best.permutation_importance.status == "available"
     for model_id, artifact in bundle.artifacts.items():
         if model_id != bundle.result.best_model:
             assert artifact.detail_level == "light"
             assert artifact.regression is not None
-            assert artifact.regression.points == []
+            assert artifact.regression.points
+            assert len(artifact.regression.points) <= 300
 
 
 def test_score_extraction_failure_does_not_fail_training(tmp_path: Path, monkeypatch) -> None:

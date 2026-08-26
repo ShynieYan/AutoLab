@@ -45,7 +45,8 @@ test("Run 响应式摘要和证据容器不会扩大页面宽度", () => {
 test("Agent Run 继续保留摘要、六阶段和默认折叠证据", () => {
   assert.match(agent, /className="studio-metric-strip agent-run-summary-grid"/);
   assert.equal((agent.match(/className=\{`agent-process-step/g) ?? []).length, 1);
-  assert.match(agent, /<summary>本轮高级运行证据<\/summary>/);
-  assert.match(agent, /<summary>DeepSeek 技术证据<\/summary>/);
   assert.match(agent, /<summary>高级运行证据<\/summary>/);
+  assert.equal((agent.match(/<details className="agent-evidence-disclosure">/g) ?? []).length, 3);
+  for (const label of ["原始训练日志", "Agent 决策链", "运行环境与预算"])
+    assert.match(agent, new RegExp(label));
 });

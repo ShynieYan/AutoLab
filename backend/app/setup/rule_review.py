@@ -133,7 +133,7 @@ def _build_risks(summary: DatasetSummary, facts: DatasetFacts) -> list[ReviewRis
             risk_code="POSSIBLE_GROUP_LEAKAGE", level="警告", title="可能存在数据泄漏风险",
             description=f"检测到疑似分组字段：{'、'.join(summary.group_candidates)}。",
             impact="同一主体的数据若同时出现在训练集和验证集，可能导致模型性能被高估。",
-            suggestion="请确认分组字段；确认后优先采用 Group K-Fold 或留一组验证。",
+            suggestion="请确认分组字段；确认后优先采用分组五折交叉验证或留一组验证。",
         ))
     if facts.feature_count >= facts.sample_count and facts.sample_count > 0:
         risks.append(ReviewRisk(
@@ -189,9 +189,12 @@ def _configuration_options(task_type: str) -> ExperimentConfigurationOptions:
         unavailable_reason=spec.excluded_reason,
     ) for spec in list_model_specs(registry_task)]
     validations = [
-        ExperimentOption(value="stratified_k_fold", label="分层 K 折交叉验证", description="保持各折类别比例，适合分类任务。"),
-        ExperimentOption(value="k_fold", label="K 折交叉验证", description="通用交叉验证策略，适合回归任务。"),
-        ExperimentOption(value="group_k_fold", label="Group K-Fold", description="按主体或分组字段划分，降低数据泄漏风险。"),
+        ExperimentOption(
+            value="stratified_k_fold" if classification else "k_fold",
+            label="分层五折交叉验证" if classification else "五折交叉验证",
+            description="保持各折类别比例，适合分类任务。" if classification else "将样本划分为五折，适合回归任务。",
+        ),
+        ExperimentOption(value="group_k_fold", label="分组五折交叉验证", description="按主体字段划分五折，至少需要 5 个不同分组。"),
         ExperimentOption(value="leave_one_group_out", label="留一组验证", description="每次留出一个完整分组进行验证。"),
     ]
     return ExperimentConfigurationOptions(

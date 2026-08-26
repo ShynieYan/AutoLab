@@ -1,24 +1,20 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 
 import type { ConfusionMatrixArtifact } from "../../../types/p0";
 import { ChartEmptyState } from "./ChartEmptyState";
 import { ChartFrame } from "./ChartFrame";
-import { ChartTooltip } from "./ChartTooltip";
 import { confusionHeatmapMode, matrixDimensionsValid } from "./chartMath";
 
 export function ConfusionMatrixHeatmap({ artifact }: { artifact: ConfusionMatrixArtifact }) {
   const mode = confusionHeatmapMode(artifact.labels.length);
   const valid = matrixDimensionsValid(artifact.labels, artifact.matrix, artifact.normalized_matrix);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  if (!valid) return <ChartFrame title="Confusion Matrix Heatmap" description="Rows = Actual，Columns = Predicted。" wide><ChartEmptyState message="混淆矩阵维度异常，热力图不可用。" /></ChartFrame>;
-  if (mode === "hidden") return <ChartFrame title="Confusion Matrix Heatmap" description="Rows = Actual，Columns = Predicted。" wide><ChartEmptyState message="类别数量达到20或更多，热力图已隐藏，请查看数字表和详细类别指标。" /></ChartFrame>;
+  if (!valid) return <ChartFrame title="混淆矩阵" description="行表示真实类别，列表示预测类别。"><ChartEmptyState message="混淆矩阵维度异常，热力图不可用。" /></ChartFrame>;
+  if (mode === "hidden") return <ChartFrame title="混淆矩阵" description="行表示真实类别，列表示预测类别。"><ChartEmptyState message="类别数量达到20或更多，热力图已隐藏，请查看数字表和详细类别指标。" /></ChartFrame>;
 
   const size = artifact.labels.length;
-  const cellSize = mode === "compact" ? 44 : 62;
-  const labelArea = mode === "compact" ? 116 : 126;
-  const topArea = mode === "compact" ? 112 : 104;
-  const width = labelArea + size * cellSize + 24;
-  const height = topArea + size * cellSize + 38;
+  const binary = size === 2;
+  const coordinateStyle = { "--matrix-columns": size } as CSSProperties;
   const maxCount = Math.max(1, ...artifact.matrix.flat());
   const selectedRow = selectedIndex === null ? null : Math.floor(selectedIndex / size);
   const selectedColumn = selectedIndex === null ? null : selectedIndex % size;
@@ -34,37 +30,31 @@ export function ConfusionMatrixHeatmap({ artifact }: { artifact: ConfusionMatrix
     if (key === "ArrowUp") setSelectedIndex(Math.max(0, row - 1) * size + column);
   };
   return (
-    <ChartFrame title="Confusion Matrix Heatmap" description="Rows = Actual，Columns = Predicted。格内为后端返回的样本数与可选归一化比例。" wide metadata={<span><strong>Classes</strong>{size}</span>}>
-      <div className={`heatmap-scroll ${mode}`}>
-        <div className="svg-chart-wrap heatmap-wrap" style={{ minWidth: `${Math.min(width, 960)}px` }}>
-          <svg className="evaluation-svg-chart heatmap-chart" viewBox={`0 0 ${width} ${height}`} role="grid" tabIndex={0} aria-label={`${size}类混淆矩阵热力图，行是真实类别，列是预测类别`} onKeyDown={(event) => { if (event.key.startsWith("Arrow")) { event.preventDefault(); moveSelection(event.key); } }} onFocus={() => setSelectedIndex((value) => value ?? 0)}>
-            <title>Confusion Matrix Heatmap</title><desc>行表示Actual，列表示Predicted。使用方向键逐格检查。</desc>
-            <text className="heatmap-axis-title" x={labelArea + size * cellSize / 2} y={18} textAnchor="middle">Predicted</text>
-            <text className="heatmap-axis-title" transform={`translate(16 ${topArea + size * cellSize / 2}) rotate(-90)`} textAnchor="middle">Actual</text>
-            {artifact.labels.map((label, column) => <text key={`column-${label}`} className="heatmap-label" transform={`translate(${labelArea + column * cellSize + cellSize / 2} ${topArea - 10}) rotate(-38)`} textAnchor="start"><title>{label}</title>{shortLabel(label, mode)}</text>)}
-            {artifact.labels.map((label, row) => <text key={`row-${label}`} className="heatmap-label" x={labelArea - 9} y={topArea + row * cellSize + cellSize / 2 + 4} textAnchor="end"><title>{label}</title>{shortLabel(label, mode)}</text>)}
+    <ChartFrame title="混淆矩阵" description="" className="confusion-chart" footer={selectedRow !== null && selectedColumn !== null && selectedCount !== null ? <p className="chart-keyboard-summary">真实类别 {artifact.labels[selectedRow]} → 预测类别 {artifact.labels[selectedColumn]}：{selectedCount}{selectedRatio === null ? "" : `（行内占比 ${(selectedRatio * 100).toFixed(2)}%）`}</p> : <p className="chart-keyboard-summary">聚焦热力图后，可用方向键检查每个单元格。</p>}>
+      <div className={`confusion-coordinate-scroll ${mode}`}>
+        <div className={`confusion-coordinate-system ${mode} ${binary ? "binary" : ""}`} style={coordinateStyle}>
+          <div className="confusion-x-axis-title">预测类别</div>
+          <div className="confusion-column-labels">{artifact.labels.map((label) => <span key={`column-${label}`} title={label}>{shortLabel(label, mode, binary ? 6 : undefined)}</span>)}</div>
+          <div className="confusion-y-axis-title">真实类别</div>
+          <div className="confusion-row-labels">{artifact.labels.map((label) => <span key={`row-${label}`} title={label}>{shortLabel(label, mode)}</span>)}</div>
+          <div className="confusion-matrix-grid" role="grid" tabIndex={0} aria-label={`${size}类混淆矩阵热力图，行是真实类别，列是预测类别`} onKeyDown={(event) => { if (event.key.startsWith("Arrow")) { event.preventDefault(); moveSelection(event.key); } }} onFocus={() => setSelectedIndex((value) => value ?? 0)}>
             {artifact.matrix.flatMap((row, rowIndex) => row.map((count, columnIndex) => {
               const index = rowIndex * size + columnIndex;
               const ratio = artifact.normalized_matrix?.[rowIndex][columnIndex] ?? null;
-              const x = labelArea + columnIndex * cellSize;
-              const y = topArea + rowIndex * cellSize;
               const opacity = 0.14 + 0.76 * count / maxCount;
-              return <g key={`${rowIndex}-${columnIndex}`} data-cell-index={index} onPointerEnter={() => setSelectedIndex(index)} onClick={() => setSelectedIndex(index)}>
-                <rect className={rowIndex === columnIndex ? "heatmap-cell diagonal" : "heatmap-cell off-diagonal"} x={x + 1} y={y + 1} width={cellSize - 2} height={cellSize - 2} rx={5} opacity={opacity} />
-                <text className="heatmap-value" x={x + cellSize / 2} y={y + cellSize / 2 - (ratio === null ? -4 : 2)} textAnchor="middle">{count}</text>
-                {ratio !== null ? <text className="heatmap-percent" x={x + cellSize / 2} y={y + cellSize / 2 + 15} textAnchor="middle">{(ratio * 100).toFixed(1)}%</text> : null}
-              </g>;
+              const tooltip = `真实类别 ${artifact.labels[rowIndex]} · 预测类别 ${artifact.labels[columnIndex]} · 数量 ${count}${ratio === null ? "" : ` · 行内占比 ${(ratio * 100).toFixed(2)}%`}`;
+              return <div key={`${rowIndex}-${columnIndex}`} role="gridcell" aria-label={tooltip} className={`confusion-matrix-cell ${rowIndex === columnIndex ? "diagonal" : "off-diagonal"} ${selectedIndex === index ? "selected" : ""}`} style={{ "--cell-opacity": opacity } as CSSProperties} data-cell-index={index} onPointerEnter={() => setSelectedIndex(index)} onClick={() => setSelectedIndex(index)} title={tooltip}>
+                <strong>{count}</strong>{ratio !== null ? <span>{(ratio * 100).toFixed(1)}%</span> : null}
+              </div>;
             }))}
-          </svg>
-          {selectedRow !== null && selectedColumn !== null && selectedCount !== null ? <ChartTooltip xPercent={(labelArea + selectedColumn * cellSize + cellSize / 2) / width * 100} yPercent={(topArea + selectedRow * cellSize + cellSize / 2) / height * 100} lines={[{ label: "Actual", value: artifact.labels[selectedRow] }, { label: "Predicted", value: artifact.labels[selectedColumn] }, { label: "Count", value: String(selectedCount) }, ...(selectedRatio === null ? [] : [{ label: "Ratio", value: `${(selectedRatio * 100).toFixed(2)}%` }])]} /> : null}
+          </div>
         </div>
       </div>
-      {selectedRow !== null && selectedColumn !== null && selectedCount !== null ? <p className="chart-keyboard-summary">Actual {artifact.labels[selectedRow]} → Predicted {artifact.labels[selectedColumn]}：{selectedCount}{selectedRatio === null ? "" : `（${(selectedRatio * 100).toFixed(2)}%）`}</p> : <p className="chart-keyboard-summary">聚焦热力图后，可用方向键检查每个单元格。</p>}
     </ChartFrame>
   );
 }
 
-function shortLabel(label: string, mode: "standard" | "compact"): string {
-  const limit = mode === "compact" ? 10 : 14;
+function shortLabel(label: string, mode: "standard" | "compact", explicitLimit?: number): string {
+  const limit = explicitLimit ?? (mode === "compact" ? 10 : 14);
   return label.length > limit ? `${label.slice(0, limit - 1)}…` : label;
 }

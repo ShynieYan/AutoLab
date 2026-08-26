@@ -106,6 +106,20 @@ export function FeatureExperimentPage({ navigate }: Props) {
     const decisions = { ...session.fieldDecisions };
     if (value === undefined) delete decisions[field];
     else decisions[field] = userDecision(value, reason, true);
+    if (field === "group") delete decisions.validation;
+    if (field === "target") {
+      delete decisions.task_type;
+      delete decisions.positive_class;
+      delete decisions.metric;
+      delete decisions.validation;
+      delete decisions.models;
+    }
+    if (field === "task_type") {
+      delete decisions.positive_class;
+      delete decisions.metric;
+      delete decisions.validation;
+      delete decisions.models;
+    }
     const semanticConfirmation = {
       target: field === "target" ? decisions.target ?? null : session.semanticConfirmation.target,
       group: field === "group" ? decisions.group ?? null : session.semanticConfirmation.group
@@ -164,6 +178,12 @@ export function FeatureExperimentPage({ navigate }: Props) {
     const groupRequired = session.aiReview.questions.some((question) => question.question_code === "CONFIRM_GROUP");
     if (groupRequired && !Object.prototype.hasOwnProperty.call(decisions, "group")) {
       setSettingsError("检测到疑似受试者标识字段，请确认是否用于分组验证。");
+      return;
+    }
+    const selectedTask = String(decisions.task_type?.value ?? session.aiReview.dataset_facts.task_type);
+    const positiveRequired = selectedTask === "binary_classification";
+    if (positiveRequired && !decisions.positive_class) {
+      setSettingsError("请确认二分类任务的正类。");
       return;
     }
     if (decisions.models && Array.isArray(decisions.models.value) && decisions.models.value.length === 0) {
@@ -243,6 +263,7 @@ export function FeatureExperimentPage({ navigate }: Props) {
       feature_mode: "manual",
       feature_columns: plan.feature_columns,
       group_column: plan.group_column ?? null,
+      positive_label: plan.task.positive_label ?? null,
       metric: plan.metric.primary,
       validation_strategy: plan.validation.strategy,
       trial_budget: plan.trial_budget ?? "standard",

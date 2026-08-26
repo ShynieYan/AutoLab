@@ -47,7 +47,15 @@ def build_experiment_summary(
         evaluation_summary=evaluation_summary,
         experiment_source=_experiment_source(confirmed_plan),
         model_display_names=model_display_names,
+        model_comparison=_safe_model_comparison(record.run_id, artifact_store),
     )
+
+
+def _safe_model_comparison(run_id: str, artifact_store) -> Optional[object]:
+    try:
+        return artifact_store.get_comparison_summary(run_id)
+    except Exception:
+        return None
 
 
 def _localized_analysis(report, model_names: dict[str, str]):

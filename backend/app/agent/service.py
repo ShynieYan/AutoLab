@@ -1180,7 +1180,8 @@ class AgentService:
         if not plan.validation.group_column or not plan.source_path:
             return 0
         try:
-            groups = pd.read_csv(Path(plan.source_path), usecols=[plan.validation.group_column])[plan.validation.group_column]
+            from app.dataset.loader import load_dataset
+            groups = load_dataset(Path(plan.source_path))[plan.validation.group_column]
             return int(groups.nunique(dropna=False))
         except (OSError, ValueError, KeyError):
             return 0

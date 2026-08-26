@@ -29,11 +29,11 @@ export function CurveChart({
   const valid = validCurve(curve);
   const metadata = valid && curve ? <>
     <span><strong>{aucLabel}</strong>{curve.auc === null ? "-" : curve.auc.toFixed(4)}</span>
-    {curve.positive_label ? <span><strong>Positive Class</strong>{curve.positive_label}</span> : null}
-    {curve.source ? <span><strong>Score Source</strong>{curve.source}</span> : null}
+    {curve.positive_label ? <span><strong>{curve.positive_label === "micro-average" ? "平均方式" : "正类"}</strong>{curve.positive_label === "micro-average" ? "Micro-average OVR" : curve.positive_label}</span> : null}
+    {curve.source ? <span><strong>分数来源</strong>{curve.source}</span> : null}
   </> : null;
   return (
-    <ChartFrame title={title} description={description} metadata={metadata}>
+    <ChartFrame title={title} description={description} metadata={metadata} className="curve-chart" footer={valid && curve ? <p className="chart-keyboard-summary">绘制点数：{curve.x.length} · {aucLabel}：{curve.auc === null ? "-" : formatChartNumber(curve.auc)}</p> : null}>
       {!valid || !curve ? <ChartEmptyState message={unavailableMessage} /> : (
         <div className="svg-chart-wrap">
           <svg className="evaluation-svg-chart" viewBox="0 0 440 310" role="img" tabIndex={0} aria-label={`${title}，${aucLabel} ${curve.auc === null ? "不可用" : curve.auc.toFixed(4)}`}>
@@ -43,7 +43,6 @@ export function CurveChart({
             {referenceLine ? <line className="chart-reference-line" x1={DEFAULT_PLOT_BOX.left} y1={DEFAULT_PLOT_BOX.top + DEFAULT_PLOT_BOX.height} x2={DEFAULT_PLOT_BOX.left + DEFAULT_PLOT_BOX.width} y2={DEFAULT_PLOT_BOX.top} /> : null}
             <path className="chart-curve-path" d={path} />
           </svg>
-          <p className="chart-keyboard-summary">绘制点数：{curve.x.length} · {aucLabel}：{curve.auc === null ? "-" : formatChartNumber(curve.auc)}</p>
         </div>
       )}
     </ChartFrame>

@@ -4,6 +4,8 @@ from typing import List, Optional, Tuple
 from uuid import uuid4
 
 import pandas as pd
+from sklearn.model_selection import GroupKFold
+from app.dataset.loader import load_dataset
 
 from app.planner.constraint_validator import validate_plan_constraints
 from app.planner.constraints import ResolvedExperimentConstraints
@@ -56,6 +58,8 @@ def check_execution_capability(plan) -> CapabilityCheck:
     if plan.validation.strategy == "leave_one_group_out":
         logo_items, logo_fold_count = _check_leave_one_group_out_dataset(plan)
         items.extend(logo_items)
+    elif plan.validation.strategy in {"stratified_k_fold", "k_fold", "group_k_fold"}:
+        items.extend(_check_five_fold_dataset(plan))
     if plan.trial_budget == "deep":
         items.append(CapabilityItem(
             field="search_budget",
@@ -163,7 +167,7 @@ def _check_leave_one_group_out_dataset(plan) -> Tuple[List[CapabilityItem], Opti
             message="无法读取数据文件，不能确认 Leave-One-Group-Out 是否可执行。",
         )], None
     try:
-        frame = pd.read_csv(source_path, usecols=[group_column, plan.target_column])
+        frame = load_dataset(source_path)[[group_column, plan.target_column]]
     except (ValueError, OSError) as exc:
         return [CapabilityItem(
             field="validation.dataset", label="验证数据检查", status="unsupported",
@@ -214,6 +218,67 @@ def _check_leave_one_group_out_dataset(plan) -> Tuple[List[CapabilityItem], Opti
             message=f"Leave-One-Group-Out 将产生 {fold_count} 个 Fold，训练成本较高。",
         ))
     return items, fold_count
+
+
+def _check_five_fold_dataset(plan) -> List[CapabilityItem]:
+    source_path = Path(plan.source_path) if plan.source_path else None
+    if source_path is None or not source_path.is_file():
+        return []
+    columns = [plan.target_column]
+    if plan.validation.strategy == "group_k_fold" and plan.validation.group_column:
+        columns.append(plan.validation.group_column)
+    try:
+        frame = load_dataset(source_path)[columns]
+    except (ValueError, OSError) as exc:
+        return [CapabilityItem(
+            field="validation.dataset", label="五折验证数据检查", status="unsupported",
+            requested_value=columns, effective_value=None, message=f"无法读取验证字段：{exc}",
+        )]
+    items: list[CapabilityItem] = []
+    if len(frame) < 5:
+        items.append(CapabilityItem(
+            field="validation.sample_count", label="五折样本数", status="unsupported",
+            requested_value=len(frame), effective_value=None, message="五折验证至少需要 5 条样本。",
+        ))
+    if plan.validation.strategy == "stratified_k_fold":
+        minimum = int(frame[plan.target_column].value_counts(dropna=False).min())
+        if minimum < 5:
+            items.append(CapabilityItem(
+                field="validation.class_count", label="类别样本数", status="unsupported",
+                requested_value=minimum, effective_value=None,
+                message="分层五折要求每个类别至少有 5 条样本。",
+            ))
+    if plan.validation.strategy == "group_k_fold":
+        group_column = plan.validation.group_column
+        if not group_column:
+            return [CapabilityItem(
+                field="validation.group_column", label="分组字段", status="unsupported",
+                requested_value=None, effective_value=None, message="分组五折需要选择 Group 字段。",
+            )]
+        group_count = int(frame[group_column].nunique(dropna=False))
+        if group_count < 5:
+            items.append(CapabilityItem(
+                field="validation.group_count", label="分组数量", status="unsupported",
+                requested_value=group_count, effective_value=None,
+                message="分组五折至少需要 5 个不同 Group。",
+            ))
+        elif plan.task.task_type == "classification":
+            splitter = GroupKFold(n_splits=5)
+            target = frame[plan.target_column]
+            groups = frame[group_column]
+            invalid = any(target.iloc[train].nunique(dropna=False) < 2 for train, _ in splitter.split(frame, target, groups))
+            if invalid:
+                items.append(CapabilityItem(
+                    field="validation.class_coverage", label="训练折类别检查", status="unsupported",
+                    requested_value=group_count, effective_value=None,
+                    message="部分分组五折训练集只包含一个类别，无法训练分类模型。",
+                ))
+    if not items:
+        items.append(CapabilityItem(
+            field="validation.dataset", label="五折验证数据检查", status="supported",
+            requested_value=5, effective_value=5, message="数据满足固定五折验证的前置条件。",
+        ))
+    return items
 
 
 class ConfirmedPlanStore:

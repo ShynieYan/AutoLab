@@ -28,9 +28,12 @@ def test_group_k_fold_keeps_subjects_isolated_and_compiler_does_not_downgrade(tm
     for train, test in build_splitter(config).split(pd.DataFrame({"x": values}), pd.Series(values % 2), groups):
         assert set(groups.iloc[train]).isdisjoint(set(groups.iloc[test]))
 
-    result = run_config_with_artifacts(config, tmp_path / "group.yaml").result
+    bundle = run_config_with_artifacts(config, tmp_path / "group.yaml")
+    result = bundle.result
     assert result.status == "completed"
     assert not result.failed_models
+    assert bundle.artifacts[result.best_model].learning_curve.status == "available"
+    assert "subject_id" not in {item.feature_name for item in bundle.artifacts[result.best_model].permutation_importance.items}
 
     plan = make_plan()
     plan.validation.strategy = "group_k_fold"
@@ -92,6 +95,8 @@ def test_leave_one_group_out_classification_runs_every_group_and_restores_labels
     assert bundle.result.metrics["_validation"]["fold_count"] == 6
     assert len(bundle.result.metrics["logistic_regression"]["best_fold_scores"]) == 6
     assert set(bundle.artifacts["logistic_regression"].classification.labels) == {"case", "control"}
+    assert bundle.artifacts["logistic_regression"].learning_curve.status == "available"
+    assert "patient_id" not in {item.feature_name for item in bundle.artifacts["logistic_regression"].permutation_importance.items}
     schema = json.loads(Path(bundle.result.metrics["_final_model_artifact"]["schema_path"]).read_text(encoding="utf-8"))
     assert "patient_id" not in {item["name"] for item in schema["features"]}
 
@@ -106,11 +111,15 @@ def test_leave_one_group_out_regression_runs_every_group(tmp_path: Path) -> None
     config.validation.strategy = "leave_one_group_out"
     config.validation.group_column = "subject_id"
 
-    result = run_config_with_artifacts(config, tmp_path / "logo-regression.yaml").result
+    bundle = run_config_with_artifacts(config, tmp_path / "logo-regression.yaml")
+    result = bundle.result
 
     assert result.status == "completed"
     assert result.metrics["_validation"]["fold_count"] == 5
     assert len(result.metrics["ridge"]["best_fold_scores"]) == 5
+    assert bundle.artifacts["ridge"].learning_curve.status == "available"
+    assert bundle.artifacts["ridge"].residual_summary is not None
+    assert "subject_id" not in {item.feature_name for item in bundle.artifacts["ridge"].permutation_importance.items}
 
     plan = make_plan()
     plan.task.task_type = "regression"

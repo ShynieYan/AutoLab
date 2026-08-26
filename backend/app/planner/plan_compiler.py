@@ -93,6 +93,7 @@ def compile_plan(plan: ExperimentPlan, validation: ValidationResult) -> CompileR
         task=TaskBlock(
             type=plan.task.task_type,
             subtype=plan.task.subtype,
+            positive_label=plan.task.positive_label,
         ),
         metric=MetricBlock(
             primary=plan.metric.primary,
@@ -150,7 +151,7 @@ def _engine_validation_strategy(plan: ExperimentPlan) -> str:
     if plan.validation.strategy in {"group_k_fold", "leave_one_group_out"} and not plan.validation.group_column:
         if plan.validation.strategy == "leave_one_group_out":
             raise PlanCompilationError("Leave-One-Group-Out 需要选择 Group / Subject 字段。")
-        raise PlanCompilationError("Group K-Fold需要有效的分组字段，当前方案未提供。")
+        raise PlanCompilationError("分组五折交叉验证需要有效的分组字段，当前方案未提供。")
     return plan.validation.strategy
 
 

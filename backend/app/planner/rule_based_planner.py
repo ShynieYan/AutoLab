@@ -17,7 +17,6 @@ from app.automl.model_registry import get_model_spec, list_model_specs
 
 
 SVM_ROW_THRESHOLD = 10000
-GROUP_K_FOLD_THRESHOLD = 30
 
 
 def generate_plan(planner_input: PlannerInput) -> ExperimentPlan:
@@ -26,7 +25,9 @@ def generate_plan(planner_input: PlannerInput) -> ExperimentPlan:
     target_summary = _find_column(dataset, draft.target_column)
     group_summary = _find_column(dataset, draft.group_column) if draft.group_column else None
 
-    task = _infer_task(dataset, target_summary)
+    task = _resolve_task(dataset, target_summary, draft.task_type_override)
+    if task.task_type == "classification" and task.subtype == "binary":
+        task = task.model_copy(update={"positive_label": draft.positive_label})
     metric = _recommend_metric(draft, task)
     validation = _recommend_validation(draft, task, group_summary)
     feature_columns = _resolve_feature_columns(dataset, draft)
@@ -108,6 +109,27 @@ def _infer_task(dataset: DatasetSummary, target: Optional[ColumnSummary]) -> Pla
     )
 
 
+def _resolve_task(
+    dataset: DatasetSummary,
+    target: Optional[ColumnSummary],
+    override: Optional[str],
+) -> PlanTask:
+    inferred = _infer_task(dataset, target)
+    if not override:
+        return inferred
+    mapping = {
+        "binary_classification": ("classification", "binary"),
+        "multiclass_classification": ("classification", "multiclass"),
+        "regression": ("regression", None),
+    }
+    task_type, subtype = mapping[override]
+    return PlanTask(
+        task_type=task_type,
+        subtype=subtype,
+        reasons=[PlanReason(code="user_task_type", message=f"User selected task type {override}.")],
+    )
+
+
 def _recommend_metric(draft: ExperimentDraft, task: PlanTask) -> PlanMetric:
     if draft.metric and draft.metric != "auto":
         return PlanMetric(
@@ -129,17 +151,17 @@ def _recommend_validation(draft: ExperimentDraft, task: PlanTask, group: Optiona
         return PlanValidation(
             strategy=draft.validation_strategy,
             group_column=draft.group_column,
-            folds=None,
+            folds=None if draft.validation_strategy == "leave_one_group_out" else 5,
             reasons=[PlanReason(code="user_selected_validation", message=f"User selected validation strategy {draft.validation_strategy}.")],
         )
 
     if group is not None:
-        if group.unique_count > GROUP_K_FOLD_THRESHOLD:
+        if group.unique_count >= 5:
             return PlanValidation(
                 strategy="group_k_fold",
                 group_column=group.name,
                 folds=5,
-                reasons=[PlanReason(code="many_groups", message=f"Group column has {group.unique_count} unique groups.")],
+                reasons=[PlanReason(code="group_five_fold", message=f"Group column has {group.unique_count} unique groups and supports five-fold validation.")],
             )
         return PlanValidation(
             strategy="leave_one_group_out",
@@ -275,6 +297,7 @@ def render_experiment_plan_yaml(plan: ExperimentPlan) -> str:
             "task:",
             f"  type: {plan.task.task_type}",
             f"  subtype: {_yaml_scalar(plan.task.subtype) if plan.task.subtype else 'null'}",
+            f"  positive_label: {_yaml_scalar(plan.task.positive_label) if plan.task.positive_label is not None else 'null'}",
             "metric:",
             f"  primary: {plan.metric.primary}",
             "validation:",

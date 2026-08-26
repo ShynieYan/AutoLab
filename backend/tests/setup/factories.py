@@ -36,6 +36,7 @@ def make_request(mode: str = "ai_auto", extra_decisions=None) -> PlanPreviewV2Re
     decisions = {
         "target": user_decision("target", "目标列代表需要预测的临床结局。"),
         "group": user_decision(None, "已确认候选字段不代表独立受试者分组。"),
+        "positive_class": user_decision("阳性", "用户确认阳性为二分类正类。"),
     }
     decisions.update(extra_decisions or {})
     return PlanPreviewV2Request(

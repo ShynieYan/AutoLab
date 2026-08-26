@@ -3,7 +3,7 @@ from typing import Optional, Union
 from pydantic import BaseModel, Field
 
 from app.automl.config_schema import ExperimentRunResult
-from app.evaluation.schemas import EvaluationArtifact
+from app.evaluation.schemas import EvaluationArtifact, ModelComparisonSummary
 
 
 class ArtifactGenerationFailure(BaseModel):
@@ -16,4 +16,5 @@ class ArtifactGenerationFailure(BaseModel):
 class ExperimentExecutionBundle(BaseModel):
     result: ExperimentRunResult
     artifacts: dict[str, EvaluationArtifact] = Field(default_factory=dict)
+    comparison_summary: Optional[ModelComparisonSummary] = None
     artifact_failures: list[ArtifactGenerationFailure] = Field(default_factory=list)

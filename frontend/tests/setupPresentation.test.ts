@@ -50,11 +50,11 @@ test("三种控制方式明确用户与系统的设置分工", () => {
 
 test("方案字段按固定顺序展示最终值、来源和后端原因", () => {
   const decision = { value: "macro_f1", display_value: "Macro F1", source: "planner" as const, locked: false, reason: "后端分析依据。" };
-  const decisions = Object.fromEntries(["target", "group", "features", "metric", "validation", "models", "search_budget", "resource_constraints"].map((field) => [field, decision]));
+  const decisions = Object.fromEntries(["target", "group", "positive_class", "features", "metric", "validation", "models", "search_budget", "resource_constraints"].map((field) => [field, decision]));
   const preview = { decisions } as unknown as PlanPreviewV2;
   const rows = proposalRows(preview);
-  assert.equal(rows.length, 8);
+  assert.equal(rows.length, 9);
   assert.equal(rows[0].label, "目标变量");
-  assert.equal(rows[3].decision.reason, "后端分析依据。");
-  assert.equal(displayDecision(rows[3].decision), "Macro F1");
+  assert.equal(rows[4].decision.reason, "后端分析依据。");
+  assert.equal(displayDecision(rows[4].decision), "Macro F1");
 });

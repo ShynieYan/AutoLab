@@ -85,7 +85,7 @@ def start_run(
 
         bundle = run_experiment_with_artifacts(str(experiment_yaml_path))
         store.set_result(record.run_id, bundle.result)
-        _save_artifacts_safely(record.run_id, bundle.artifacts, bundle.artifact_failures, artifact_store)
+        _save_artifacts_safely(record.run_id, bundle.artifacts, bundle.artifact_failures, artifact_store, bundle.comparison_summary)
         from app.delivery.schemas import EntityReference
         lineage = LineageService(store)
         for model_id in bundle.artifacts:
@@ -154,9 +154,11 @@ def _append_compile_feedback_logs(run_id: str, feedback, store: InMemoryRunStore
         )
 
 
-def _save_artifacts_safely(run_id: str, artifacts, failures, artifact_store) -> None:
+def _save_artifacts_safely(run_id: str, artifacts, failures, artifact_store, comparison_summary=None) -> None:
     try:
-        artifact_store.save_run_artifacts(run_id, artifacts, failures)
+        if comparison_summary is not None:
+            comparison_summary = comparison_summary.model_copy(update={"run_id": run_id})
+        artifact_store.save_run_artifacts(run_id, artifacts, failures, comparison_summary)
     except Exception as exc:
         try:
             artifact_store.record_store_failure(ArtifactStoreFailure(

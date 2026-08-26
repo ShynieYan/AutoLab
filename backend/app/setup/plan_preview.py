@@ -40,6 +40,8 @@ def build_plan_preview_v2(
     column_names = {column.name for column in summary.column_summaries}
     if target not in column_names:
         raise SetupV2ValidationError("用户确认的目标列不在当前数据集中。", ["target"])
+    task_override = _task_override(request.field_decisions.get("task_type"))
+    _validate_task_override(summary, target, task_override)
     requires_group_confirmation = any(
         question.question_code == "CONFIRM_GROUP" for question in authoritative_review.questions
     )
@@ -48,6 +50,15 @@ def build_plan_preview_v2(
             "检测到疑似分组字段，请确认分组字段或明确选择不使用分组字段。",
             ["group"],
         )
+    effective_review_task = task_override or _task_type_for_target(summary, target)
+    requires_positive_confirmation = effective_review_task == "binary_classification"
+    if requires_positive_confirmation and not _is_user_decision(request.field_decisions.get("positive_class")):
+        raise SetupV2ValidationError("二分类任务需要确认正类。", ["positive_class"])
+    if requires_positive_confirmation:
+        positive_value = request.field_decisions["positive_class"].value
+        positive_options = _target_values(summary, target)
+        if not any(str(option) == str(positive_value) for option in positive_options):
+            raise SetupV2ValidationError("选择的正类不在目标标签中。", ["positive_class"])
 
     if request.control.mode == "expert":
         missing = [
@@ -61,7 +72,7 @@ def build_plan_preview_v2(
     effective_control = _effective_control(request.control, request.field_decisions)
     constraints = prepare_planner_constraints(draft, effective_control)
     plan = generate_plan(PlannerInput(dataset_summary=summary, draft=draft))
-    plan = _localize_plan(plan, authoritative_review)
+    plan = _localize_plan(plan, authoritative_review, task_override)
     controlled_review = review_candidate_plan(plan, constraints)
     decisions = _build_output_decisions(summary, request, plan, controlled_review.constraints.fields)
     issues = [_localized_issue(item) for item in controlled_review.validation.violations]
@@ -69,13 +80,7 @@ def build_plan_preview_v2(
     return PlanPreviewV2(
         dataset_id=summary.dataset_id,
         control_mode=request.control.mode,
-        task_type=FieldDecision(
-            value=plan.task.task_type,
-            display_value="分类" if plan.task.task_type == "classification" else "回归",
-            source="planner",
-            locked=False,
-            reason=_task_reason(authoritative_review),
-        ),
+        task_type=_task_decision(request, plan, authoritative_review),
         decisions=decisions,
         plan=plan,
         constraint_valid=controlled_review.validation.valid,
@@ -100,8 +105,12 @@ def resolve_preview_constraints(
     )
 
 
-def _localize_plan(plan, review: AIReview):
-    task_reason = PlanReason(code="task_detection", message=_task_reason(review))
+def _localize_plan(plan, review: AIReview, task_override: Optional[str] = None):
+    task_reason = PlanReason(
+        code="user_task_type" if task_override else "task_detection",
+        message=(f"用户根据目标变量语义将任务类型明确设置为{_detailed_task_label(task_override)}。"
+                 if task_override else _task_reason(review)),
+    )
     metric_reason = PlanReason(code="metric_recommendation", message=_metric_reason(review, plan.metric.primary))
     validation_reason = PlanReason(
         code="validation_recommendation",
@@ -152,8 +161,10 @@ def _localize_plan(plan, review: AIReview):
 def _build_draft(summary: DatasetSummary, request: PlanPreviewV2Request, target: str) -> ExperimentDraft:
     fields = request.field_decisions
     group = _user_value(fields.get("group"), None)
+    positive_class = _user_value(fields.get("positive_class"), None)
+    task_type_override = _task_override(fields.get("task_type"))
     features = _user_value(fields.get("features"), [])
-    metric = _canonical_metric(_user_value(fields.get("metric"), _recommended_metric(request.review)))
+    metric = _canonical_metric(_user_value(fields.get("metric"), _recommended_metric(request.review, task_type_override)))
     validation = _canonical_validation(_user_value(fields.get("validation"), "auto"))
     models = _model_ids(_user_value(fields.get("models"), []))
     budget = _canonical_budget(_user_value(fields.get("search_budget"), "standard"))
@@ -163,9 +174,11 @@ def _build_draft(summary: DatasetSummary, request: PlanPreviewV2Request, target:
         experiment_name=request.experiment_name or f"{summary.filename.rsplit('.', 1)[0]}_规则实验",
         dataset_id=summary.dataset_id,
         target_column=target,
+        task_type_override=task_type_override,
         feature_mode="manual" if features else "all_except_target",
         feature_columns=list(features) if features else [],
         group_column=str(group) if group else None,
+        positive_label=str(positive_class) if positive_class is not None else None,
         metric=str(metric),
         validation_strategy=str(validation),
         trial_budget=budget,
@@ -206,6 +219,8 @@ def _build_output_decisions(summary, request, plan, resolved_fields) -> dict[Dec
     supplied = request.field_decisions
     target = supplied["target"]
     group = supplied.get("group")
+    positive_class = supplied.get("positive_class")
+    task_type = _task_decision(request, plan, request.review)
     features = supplied.get("features")
     resources = supplied.get("resource_constraints")
     return {
@@ -213,11 +228,18 @@ def _build_output_decisions(summary, request, plan, resolved_fields) -> dict[Dec
             value=plan.target_column, display_value=plan.target_column, source="user", locked=True,
             reason=target.reason or "目标列已由用户确认。",
         ),
+        "task_type": task_type,
         "group": FieldDecision(
             value=plan.group_column, display_value=plan.group_column or "不使用分组字段",
             source="user" if _is_user_decision(group) else "default",
             locked=bool(_is_user_decision(group)),
             reason=group.reason if _is_user_decision(group) else "未确认分组字段，当前方案不启用分组约束。",
+        ),
+        "positive_class": FieldDecision(
+            value=plan.task.positive_label, display_value=plan.task.positive_label or "不适用",
+            source="user" if _is_user_decision(positive_class) else "default",
+            locked=bool(_is_user_decision(positive_class)),
+            reason=positive_class.reason if _is_user_decision(positive_class) else "当前任务不需要确认正类。",
         ),
         "features": FieldDecision(
             value=plan.feature_columns, display_value=f"{len(plan.feature_columns)} 个特征",
@@ -266,10 +288,11 @@ def _canonical_metric(value: Any) -> str:
     return aliases.get(str(value), str(value))
 
 
-def _recommended_metric(review: AIReview) -> str:
-    if review.dataset_facts.task_type == "regression":
+def _recommended_metric(review: AIReview, override: Optional[str] = None) -> str:
+    task_type = override or review.dataset_facts.task_type
+    if task_type == "regression":
         return "rmse"
-    if review.dataset_facts.task_type == "multiclass_classification":
+    if task_type == "multiclass_classification":
         return "macro_f1"
     if any(risk.risk_code == "CLASS_IMBALANCE" for risk in review.risks):
         return "macro_f1"
@@ -302,6 +325,84 @@ def _task_reason(review: AIReview) -> str:
     return f"根据目标列 {target} 的数据类型和唯一值数量，判定本次实验为{review.dataset_facts.task_type_label}任务。"
 
 
+def _detailed_task_label(value: str) -> str:
+    return {
+        "binary_classification": "二分类",
+        "multiclass_classification": "多分类",
+        "regression": "回归",
+    }[value]
+
+
+def _task_override(decision: Optional[FieldDecision]) -> Optional[str]:
+    value = _user_value(decision, None)
+    if value is None:
+        return None
+    value = str(value)
+    if value not in {"binary_classification", "multiclass_classification", "regression"}:
+        raise SetupV2ValidationError("任务类型选择无效。", ["task_type"])
+    return value
+
+
+def _task_type_for_target(summary: DatasetSummary, target: str) -> str:
+    column = next(column for column in summary.column_summaries if column.name == target)
+    dtype = column.dtype.lower()
+    categorical = dtype in {"string", "category", "bool", "object"} or (
+        dtype == "int" and column.unique_count <= max(10, int(summary.rows * 0.2))
+    )
+    if categorical:
+        return "binary_classification" if column.unique_count == 2 else "multiclass_classification"
+    return "regression"
+
+
+def _validate_task_override(summary: DatasetSummary, target: str, override: Optional[str]) -> None:
+    if not override:
+        return
+    column = next(column for column in summary.column_summaries if column.name == target)
+    dtype = column.dtype.lower()
+    numeric = dtype in {"int", "integer", "float", "float64", "float32", "number", "decimal"}
+    if override == "binary_classification" and column.unique_count != 2:
+        raise SetupV2ValidationError("二分类要求目标变量恰好包含 2 个不同取值。", ["task_type"])
+    if override == "multiclass_classification" and (
+        column.unique_count < 3 or (numeric and column.unique_count > max(50, int(summary.rows * 0.2)))
+    ):
+        raise SetupV2ValidationError("多分类要求目标变量包含至少 3 个离散类别。", ["task_type"])
+    if override == "regression" and not numeric:
+        raise SetupV2ValidationError("回归要求目标变量为连续数值。", ["task_type"])
+
+
+def _target_values(summary: DatasetSummary, target: str) -> list[Any]:
+    values: list[Any] = []
+    seen: set[str] = set()
+    for row in summary.preview:
+        value = row.get(target)
+        key = str(value)
+        if value is not None and key not in seen:
+            seen.add(key)
+            values.append(value)
+    return values
+
+
+def _task_decision(request: PlanPreviewV2Request, plan, review: AIReview) -> FieldDecision:
+    supplied = request.field_decisions.get("task_type")
+    override = _task_override(supplied)
+    if plan.task.task_type == "regression":
+        effective = "regression"
+        label = "回归"
+    elif plan.task.subtype == "binary":
+        effective = "binary_classification"
+        label = "二分类"
+    else:
+        effective = "multiclass_classification"
+        label = "多分类"
+    return FieldDecision(
+        value=effective,
+        display_value=label,
+        source="user" if override else "planner",
+        locked=bool(override),
+        reason=supplied.reason if override and supplied else _task_reason(review),
+    )
+
+
 def _metric_reason(review: AIReview, metric: str) -> str:
     if metric == "rmse":
         return "当前目标为连续数值，RMSE 能够反映预测误差并对较大误差保持敏感。"
@@ -317,8 +418,8 @@ def _validation_reason(strategy: str, group_column: Optional[str]) -> str:
     if strategy in {"group_k_fold", "leave_one_group_out"}:
         return f"检测并确认了分组字段 {group_column}，按组划分可降低同一主体跨训练集和验证集造成的数据泄漏风险。"
     if strategy == "stratified_k_fold":
-        return "分类任务采用分层交叉验证，以保持各折类别比例并提高评估稳定性。"
-    return "回归任务采用 K 折交叉验证，以充分利用样本并评估结果波动。"
+        return "分类任务采用分层五折交叉验证，以保持各折类别比例并提高评估稳定性。"
+    return "回归任务采用五折交叉验证，以充分利用样本并评估结果波动。"
 
 
 def _model_reason(rows: int, task_type: str) -> str:
@@ -331,8 +432,8 @@ def _display_value(field: str, value: Any) -> str:
         return {"macro_f1": "Macro F1", "f1": "F1", "rmse": "RMSE"}.get(str(value), str(value))
     if field == "validation":
         return {
-            "group_k_fold": "Group K-Fold", "leave_one_group_out": "留一组验证",
-            "stratified_k_fold": "分层 K 折交叉验证", "k_fold": "K 折交叉验证",
+            "group_k_fold": "分组五折交叉验证", "leave_one_group_out": "留一组验证",
+            "stratified_k_fold": "分层五折交叉验证", "k_fold": "五折交叉验证",
         }.get(str(value), str(value))
     if field == "models":
         names = {

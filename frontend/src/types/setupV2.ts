@@ -3,7 +3,9 @@ import type { DatasetSummary, ExperimentPlan } from "./p0";
 export type DecisionSource = "user" | "planner" | "default";
 export type DecisionField =
   | "target"
+  | "task_type"
   | "group"
+  | "positive_class"
   | "features"
   | "metric"
   | "validation"

@@ -15,7 +15,10 @@ test("技术证据在结果、资产与运行记录中保持默认折叠", () =>
   assert.match(results, /Lineage 原始事件/);
   assert.match(run, /<details className="studio-panel run-evidence-hub">/);
   assert.match(agent, /<summary>高级运行证据<\/summary>/);
-  assert.match(agent, /<summary>本轮高级运行证据<\/summary>/);
+  for (const label of ["原始训练日志", "Agent 决策链", "运行环境与预算"])
+    assert.match(agent, new RegExp(`<span>${label}<\\/span>`));
+  assert.equal((agent.match(/<details className="agent-evidence-disclosure">/g) ?? []).length, 3);
+  assert.doesNotMatch(agent, /agent-evidence-disclosure" open/);
 });
 
 test("部署资源约束位于高级设置且保留原有字段处理", () => {

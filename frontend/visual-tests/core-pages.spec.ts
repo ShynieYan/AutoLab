@@ -117,7 +117,7 @@ async function assertNoPageOverflow(page: Page) {
 async function openEvaluation(page: Page) {
   await page.getByText("结果", { exact: true }).first().click();
   await page.getByRole("tab", { name: "模型评估" }).click();
-  await expect(page.getByRole("heading", { name: "分类报告（逐类别 Precision / Recall / F1）" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "分类报告" })).toBeVisible();
 }
 
 test.beforeEach(async ({ page }) => {
@@ -172,9 +172,12 @@ test("Agent 多轮运行完成", async ({ page }) => {
     }),
   );
   await page.goto(`/#/experiments/${visualRunId}/audit`);
-  await expect(page.getByRole("heading", { level: 1, name: /自动优化已结束/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "自动优化运行" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: /运行完成，已保留本次搜索中的最优候选/ })).toBeVisible();
   await expect(page.locator(".agent-process-step")).toHaveCount(6);
   await expect(page.locator("details.agent-evidence-hub")).not.toHaveAttribute("open", "");
+  await expect(page.locator("details.agent-evidence-disclosure")).toHaveCount(3);
+  await expect(page.locator("details.agent-evidence-disclosure[open]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "查看实验结果" })).toHaveCount(1);
   await assertNoPageOverflow(page);
   await expect(page).toHaveScreenshot({ fullPage: true });
@@ -200,6 +203,60 @@ test("模型评估", async ({ page }) => {
   await openEvaluation(page);
   await expect(page.getByText("加载详细评估", { exact: true })).toHaveCount(0);
   await assertStablePage(page, /视觉回归_超长分类实验名称/);
+  await page.getByText("查看 Fold 原始数据", { exact: true }).click();
+  const foldTable = page.locator(".fold-raw-table");
+  await expect(foldTable).toBeVisible();
+  expect(await foldTable.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await expect(foldTable.locator(".fold-summary-cell").first()).toHaveCSS("text-align", "center");
+  const curveCharts = page.locator(".curve-chart");
+  await expect(curveCharts).toHaveCount(2);
+  const curveGeometry = await curveCharts.evaluateAll((nodes) => nodes.map((node) => {
+    const title = node.querySelector(".chart-container-header")!.getBoundingClientRect();
+    const description = node.querySelector(".chart-description")!.getBoundingClientRect();
+    const plot = node.querySelector(".chart-plot-region")!.getBoundingClientRect();
+    return { chartLeft: node.getBoundingClientRect().left, titleTop: title.top, descriptionTop: description.top, descriptionHeight: description.height, plotTop: plot.top, plotHeight: plot.height };
+  }));
+  if (Math.abs(curveGeometry[0].chartLeft - curveGeometry[1].chartLeft) >= 1) {
+    expect(Math.abs(curveGeometry[0].titleTop - curveGeometry[1].titleTop)).toBeLessThan(1);
+    expect(Math.abs(curveGeometry[0].descriptionTop - curveGeometry[1].descriptionTop)).toBeLessThan(1);
+    expect(Math.abs(curveGeometry[0].plotTop - curveGeometry[1].plotTop)).toBeLessThan(1);
+  }
+  expect(Math.abs(curveGeometry[0].descriptionHeight - curveGeometry[1].descriptionHeight)).toBeLessThan(1);
+  expect(Math.abs(curveGeometry[0].plotHeight - curveGeometry[1].plotHeight)).toBeLessThan(1);
+  const legendGap = await page.locator(".learning-curve-chart").evaluate((node) => {
+    const xAxisTitle = node.querySelector(".comparison-axis-label")!.getBoundingClientRect();
+    const legend = node.querySelector(".diagnostic-legend")!.getBoundingClientRect();
+    return legend.top - xAxisTitle.bottom;
+  });
+  expect(legendGap).toBeGreaterThanOrEqual(20);
+  const validationCharts = page.locator(".classification-validation-grid .chart-container");
+  await expect(validationCharts).toHaveCount(2);
+  const validationGeometry = await validationCharts.evaluateAll((nodes) => nodes.map((node) => {
+    const header = node.querySelector(".chart-container-header")!.getBoundingClientRect();
+    const plot = node.querySelector(".chart-plot-region")!.getBoundingClientRect();
+    return { left: node.getBoundingClientRect().left, headerTop: header.top, plotTop: plot.top, plotHeight: plot.height };
+  }));
+  if (Math.abs(validationGeometry[0].left - validationGeometry[1].left) >= 1) {
+    expect(Math.abs(validationGeometry[0].headerTop - validationGeometry[1].headerTop)).toBeLessThan(1);
+    expect(Math.abs(validationGeometry[0].plotTop - validationGeometry[1].plotTop)).toBeLessThan(1);
+    const visibleContentTops = await Promise.all([
+      page.locator(".confusion-matrix-grid").evaluate((node) => node.getBoundingClientRect().top),
+      page.locator(".classification-report-chart .evaluation-table").evaluate((node) => node.getBoundingClientRect().top),
+    ]);
+    expect(Math.abs(visibleContentTops[0] - visibleContentTops[1])).toBeLessThan(1);
+    const reportBounds = await page.locator(".classification-report-chart .evaluation-table").evaluate((node) => {
+      const table = node.getBoundingClientRect();
+      const validation = node.closest(".classification-validation-grid")!.getBoundingClientRect();
+      return { tableRight: table.right, validationRight: validation.right, clientWidth: node.clientWidth, scrollWidth: node.scrollWidth };
+    });
+    expect(reportBounds.tableRight).toBeLessThanOrEqual(reportBounds.validationRight + 1);
+    expect(reportBounds.scrollWidth).toBeLessThanOrEqual(reportBounds.clientWidth);
+  }
+  await expect(page.locator(".classification-validation-grid .chart-description")).toHaveCount(0);
+  expect(Math.abs(validationGeometry[0].plotHeight - validationGeometry[1].plotHeight)).toBeLessThan(1);
+  await expect(page.locator(".confusion-y-axis-title")).toHaveCSS("transform", "none");
+  const viewportWidth = page.viewportSize()?.width ?? 0;
+  if (viewportWidth > 760) expect(await page.locator(".importance-track").first().evaluate((node) => node.getBoundingClientRect().width)).toBeGreaterThanOrEqual(360);
 });
 
 test("其他模型仅在展开后加载且缓存结果", async ({ page }) => {
@@ -226,7 +283,7 @@ test("详细评估失败后可以重试", async ({ page }) => {
   await detail.locator(":scope > summary").click();
   await expect(detail.getByRole("button", { name: "重试" })).toBeVisible();
   await detail.getByRole("button", { name: "重试" }).click();
-  await expect(detail.getByRole("heading", { name: "分类报告（逐类别 Precision / Recall / F1）" })).toBeVisible();
+  await expect(detail.getByRole("heading", { name: "分类报告" })).toBeVisible();
 });
 
 test("实验中心", async ({ page }) => {
@@ -325,5 +382,18 @@ test("实验中心在桌面缩放等效宽度下不产生页面溢出", async ({
       (await page.getByRole("columnheader", { name: "最佳结果" }).isVisible()) ||
       (await page.locator('[data-label="最佳结果"]:visible').first().isVisible());
     expect(resultColumnVisible).toBe(true);
+  }
+});
+
+test("模型评估在 1024 宽度的 125% 与 150% 缩放等效视口下不产生页面溢出", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-1024", "仅在 1024 基准模拟 125% 与 150% 缩放");
+  await page.goto(`/#/results/${visualRunId}?tab=evaluation`);
+  await expect(page.getByRole("heading", { name: "模型排行榜" })).toBeVisible();
+  for (const viewport of [{ width: 819, height: 614 }, { width: 683, height: 512 }]) {
+    await page.setViewportSize(viewport);
+    await expect(page.getByRole("heading", { name: "模型性能对比" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "性能—训练耗时" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await page.locator(".comparison-svg-wrap").first().evaluate((node) => node.scrollWidth >= node.clientWidth)).toBe(true);
   }
 });

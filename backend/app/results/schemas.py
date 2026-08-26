@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 from app.automl.config_schema import ExperimentRunResult
-from app.evaluation.schemas import ConfusionMatrixArtifact, EvaluationArtifact, PredictionCoverage
+from app.evaluation.schemas import ConfusionMatrixArtifact, EvaluationArtifact, ModelComparisonSummary, PredictionCoverage
 from app.run.schemas import RunStatus
 from app.schemas.p1 import AnalysisReport
 
@@ -99,3 +99,4 @@ class ExperimentSummaryResponse(BaseModel):
     evaluation_summary: Optional[EvaluationSummary] = None
     experiment_source: Optional[ExperimentSourceSummary] = None
     model_display_names: dict[str, str] = Field(default_factory=dict)
+    model_comparison: Optional[ModelComparisonSummary] = None

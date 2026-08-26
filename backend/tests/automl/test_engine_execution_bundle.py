@@ -21,6 +21,11 @@ def test_engine_exposes_internal_bundle_while_legacy_entry_returns_result(tmp_pa
     assert isinstance(bundle, ExperimentExecutionBundle)
     assert isinstance(result, ExperimentRunResult)
     assert result.best_model == bundle.result.best_model
-    assert result.metrics == bundle.result.metrics
-    assert "logistic_regression" in bundle.artifacts
+    def stable_metrics(metrics):
+        return {
+                model_id: {key: value for key, value in model_metrics.items() if key not in {"training_time_sec", "search_evaluation_time_sec", "inference_benchmark"}}
+            for model_id, model_metrics in metrics.items()
+        }
 
+    assert stable_metrics(result.metrics) == stable_metrics(bundle.result.metrics)
+    assert "logistic_regression" in bundle.artifacts

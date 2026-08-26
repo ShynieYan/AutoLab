@@ -135,7 +135,16 @@ function decisionsFromPlan(plan: ExperimentPlan): PlanPreviewV2["decisions"] {
   const decision = (value: unknown, reason: string): FieldDecision => ({ value, source: "planner", locked: true, reason });
   return {
     target: decision(plan.target_column, "来自该 Run 保存的实验计划。"),
+    task_type: decision(
+      plan.task.task_type === "regression"
+        ? "regression"
+        : plan.task.subtype === "binary"
+          ? "binary_classification"
+          : "multiclass_classification",
+      "来自该 Run 保存的实验计划。",
+    ),
     group: decision(plan.group_column, "来自该 Run 保存的实验计划。"),
+    positive_class: decision(plan.task.positive_label ?? null, "来自该 Run 保存的实验计划。"),
     features: decision(plan.feature_columns, "来自该 Run 保存的实验计划。"),
     metric: decision(plan.metric.primary, "来自该 Run 保存的实验计划。"),
     validation: decision(plan.validation.strategy, "来自该 Run 保存的实验计划。"),

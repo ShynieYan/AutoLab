@@ -16,10 +16,10 @@ test("实验设置使用四段式工程化目录并隐藏控制模式三选一",
   assert.match(settings, /controlMode: ControlMode/);
 });
 
-test("特征和模型范围提供自动、全部与手动三种展示方式", () => {
+test("特征范围名实一致且模型范围保留自动、全部与手动方式", () => {
   assert.match(settings, /aria-label="特征范围选择方式"/);
-  assert.match(settings, /自动推荐特征/);
-  assert.match(settings, /使用全部特征/);
+  assert.match(settings, /自动使用可用字段/);
+  assert.doesNotMatch(settings, /使用全部特征/);
   assert.match(settings, /手动选择特征/);
   assert.match(settings, /已选择 \$\{selectedFeatures\.length\}/);
   assert.match(settings, /aria-label="模型范围选择方式"/);
@@ -28,6 +28,15 @@ test("特征和模型范围提供自动、全部与手动三种展示方式", ()
   assert.match(settings, /手动选择模型/);
   assert.match(settings, /model\.available/);
   assert.match(settings, /model\.excluded_reason/);
+});
+
+test("数据定义允许自动识别或兼容地覆盖任务类型", () => {
+  assert.match(settings, /任务类型/);
+  assert.match(settings, /自动识别（当前：\{taskTypeLabel\(inferredTask\)\}）/);
+  assert.match(settings, /value="binary_classification"/);
+  assert.match(settings, /value="multiclass_classification"/);
+  assert.match(settings, /value="regression"/);
+  assert.match(settings, /仅允许选择与目标数据兼容的任务/);
 });
 
 test("Agent 常用预算保持简洁，自定义强度才展示详细预算", () => {

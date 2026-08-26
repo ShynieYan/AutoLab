@@ -10,7 +10,9 @@ from app.schemas.p1 import ExperimentControl
 DecisionSource = Literal["user", "planner", "default"]
 DecisionField = Literal[
     "target",
+    "task_type",
     "group",
+    "positive_class",
     "features",
     "metric",
     "validation",

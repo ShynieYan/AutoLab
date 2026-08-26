@@ -32,11 +32,13 @@ export function reviewState(review: AIReview | null, loading: boolean, error: st
   return { state: "ready" as const, title: "数据分析已完成", description: "请审阅分析结果并确认数据定义。" };
 }
 
-export const decisionOrder: DecisionField[] = ["target", "group", "features", "metric", "validation", "models", "search_budget", "resource_constraints"];
+export const decisionOrder: DecisionField[] = ["target", "group", "positive_class", "features", "metric", "validation", "models", "search_budget", "resource_constraints"];
 
 export const decisionLabels: Record<DecisionField, string> = {
   target: "目标变量",
+  task_type: "任务类型",
   group: "分组字段",
+  positive_class: "正类",
   features: "特征范围",
   metric: "评价指标",
   validation: "验证策略",

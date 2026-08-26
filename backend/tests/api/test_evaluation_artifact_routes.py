@@ -18,6 +18,7 @@ def isolated_default_stores(tmp_path):
     original_artifacts = default_evaluation_artifact_store._artifacts
     original_generation = default_evaluation_artifact_store._generation_failures
     original_store_failures = default_evaluation_artifact_store._store_failures
+    original_comparisons = default_evaluation_artifact_store._comparison_summaries
     original_loaded = default_evaluation_artifact_store._loaded_runs
     original_root = default_evaluation_artifact_store.root_dir
     original_contexts = default_results_context_store._contexts
@@ -25,6 +26,7 @@ def isolated_default_stores(tmp_path):
     default_evaluation_artifact_store._artifacts = {}
     default_evaluation_artifact_store._generation_failures = {}
     default_evaluation_artifact_store._store_failures = {}
+    default_evaluation_artifact_store._comparison_summaries = {}
     default_evaluation_artifact_store._loaded_runs = set()
     default_evaluation_artifact_store.root_dir = tmp_path / "artifacts"
     default_results_context_store._contexts = {}
@@ -33,6 +35,7 @@ def isolated_default_stores(tmp_path):
     default_evaluation_artifact_store._artifacts = original_artifacts
     default_evaluation_artifact_store._generation_failures = original_generation
     default_evaluation_artifact_store._store_failures = original_store_failures
+    default_evaluation_artifact_store._comparison_summaries = original_comparisons
     default_evaluation_artifact_store._loaded_runs = original_loaded
     default_evaluation_artifact_store.root_dir = original_root
     default_results_context_store._contexts = original_contexts
@@ -96,7 +99,8 @@ def test_light_and_full_classification_artifacts_are_returned_complete() -> None
     assert full_response.artifact.classification.precision_recall_curve is not None
     assert light_response.available is True
     assert light_response.artifact.detail_level == "light"
-    assert light_response.artifact.classification.roc_curve is None
+    assert light_response.artifact.classification.roc_curve is not None
+    assert light_response.artifact.classification.precision_recall_curve is not None
 
 
 def test_full_regression_artifact_returns_display_points() -> None:
@@ -151,9 +155,10 @@ def test_existing_summary_route_adds_only_optional_unavailable_evaluation_field(
     response = routes_run.get_run_summary_api(record.run_id)
     payload = response.model_dump(mode="json")
 
-    assert set(payload) == {"run", "result", "analysis", "evaluation_summary", "experiment_source", "model_display_names"}
+    assert set(payload) == {"run", "result", "analysis", "evaluation_summary", "experiment_source", "model_display_names", "model_comparison"}
     assert payload["experiment_source"] is None
     assert payload["result"] == record.result.model_dump(mode="json")
     assert payload["analysis"]["best_model"] == "random_forest"
     assert payload["evaluation_summary"]["available"] is False
     assert payload["evaluation_summary"]["unavailable_reason"] == "evaluation_artifact_not_generated"
+    assert payload["model_comparison"] is None

@@ -20,8 +20,11 @@ from app.automl.model_registry import UnsupportedModelError, build_model
 from app.automl.search_space import iter_param_grid
 from app.automl.validation import build_splitter
 from app.evaluation.collector import OOFPredictionCollector
-from app.evaluation.schemas import EvaluationArtifact, EvaluationWarning, OOFPredictionData
+from app.evaluation.comparison import build_model_comparison
+from app.evaluation.diagnostics import build_best_model_diagnostics
+from app.evaluation.schemas import EvaluationArtifact, EvaluationWarning, LearningCurveArtifact, OOFPredictionData, PermutationImportanceArtifact
 from app.evaluation.service import build_evaluation_artifact
+from app.dataset.loader import load_dataset
 
 
 @dataclass
@@ -42,6 +45,10 @@ class _ModelSearchExecution:
     best_flash_kb: int
 
 
+INFERENCE_WARMUP_RUNS = 5
+INFERENCE_BENCHMARK_REPEATS = 50
+
+
 def run_config(config: ExperimentConfig, config_path: Union[str, Path]) -> ExperimentRunResult:
     return run_config_with_artifacts(config, config_path).result
 
@@ -49,7 +56,7 @@ def run_config(config: ExperimentConfig, config_path: Union[str, Path]) -> Exper
 def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, Path]) -> ExperimentExecutionBundle:
     logs: list[str] = ["Loaded experiment.yaml"]
     dataset_path = _resolve_dataset_path(config, Path(config_path))
-    frame = pd.read_csv(dataset_path)
+    frame = load_dataset(dataset_path)
     logs.append(f"Loaded dataset: {dataset_path}")
     deployment_report = _build_deployment_report(config)
     if config.resource_constraints.ram_limit_enabled:
@@ -132,11 +139,17 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
             execution = _run_model_grid_search_with_oof(
                 config, model_config.id, X, y, groups, preprocessor, logs, global_class_order, label_encoder
             )
+            search_evaluation_time_sec = time.perf_counter() - started_at
             model_result = execution.model_result
             model_result["validation_fold_count"] = int(groups.nunique(dropna=False)) if config.validation.strategy == "leave_one_group_out" and groups is not None else (config.validation.n_splits or 5)
             model_result["model_training_fits"] = model_result["actual_trials"] * model_result["validation_fold_count"]
             model_result["flash_kb"] = execution.best_flash_kb
-            fit_time_sec = time.perf_counter() - started_at
+            fit_time_sec = float(model_result["training_time_sec"])
+            model_result["search_evaluation_time_sec"] = search_evaluation_time_sec
+            inference_benchmark = _benchmark_model_inference(
+                config, model_config.id, model_result["best_params"], X, y, preprocessor
+            )
+            model_result["inference_benchmark"] = inference_benchmark
             metrics[model_config.id] = model_result
             flash_allowed = not (
                 config.resource_constraints.flash_limit_enabled
@@ -175,6 +188,9 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
                 execution,
                 detail_level="light",
                 failures=artifact_failures,
+                fit_time_sec=fit_time_sec,
+                search_evaluation_time_sec=search_evaluation_time_sec,
+                inference_benchmark=inference_benchmark,
             )
             if artifact is not None:
                 artifacts[model_config.id] = artifact
@@ -234,18 +250,46 @@ def run_config_with_artifacts(config: ExperimentConfig, config_path: Union[str, 
     )
     if global_best_candidate is not None and global_best_candidate[0] == best_model:
         model_id, execution = global_best_candidate
+        learning_curve, permutation_importance = _build_diagnostics_safely(
+            config=config,
+            model_id=model_id,
+            best_params=execution.model_result["best_params"],
+            X=X,
+            y=y,
+            groups=groups,
+            preprocessor=preprocessor,
+            label_encoder=label_encoder,
+        )
+        logs.append(
+            f"Best model diagnostics: learning_curve={learning_curve.status}, "
+            f"permutation_importance={permutation_importance.status}"
+        )
         full_artifact = _build_artifact_safely(
             config,
             model_id,
             execution,
             detail_level="full",
             failures=artifact_failures,
+            fit_time_sec=next((item.fit_time_sec for item in ranked if item.model_id == model_id), None),
+            search_evaluation_time_sec=execution.model_result.get("search_evaluation_time_sec"),
+            inference_benchmark=execution.model_result.get("inference_benchmark"),
+            learning_curve=learning_curve,
+            permutation_importance=permutation_importance,
         )
         if full_artifact is not None:
             artifacts[model_id] = full_artifact
+    try:
+        comparison_summary = build_model_comparison(
+            result, config.task.type, config.metric.direction, artifacts,
+            config.metric.primary, artifact_failures,
+        )
+    except Exception as exc:
+        comparison_summary = None
+        logs.append(f"Model comparison summary unavailable: {exc}")
     return ExperimentExecutionBundle(
         result=result,
         artifacts=artifacts,
+        comparison_summary=comparison_summary,
         artifact_failures=artifact_failures,
     )
 
@@ -332,6 +376,7 @@ def _run_model_grid_search_with_oof(
     best_score_warnings: list[EvaluationWarning] = []
     best_flash_kb = 0
     trials = []
+    training_time_sec = 0.0
 
     for trial_index, params in enumerate(param_grid, start=1):
         effective_params = dict(params)
@@ -353,11 +398,13 @@ def _run_model_grid_search_with_oof(
         splitter = build_splitter(config)
         for fold_index, (train_index, test_index) in enumerate(splitter.split(X, y, groups), start=1):
             fold_pipeline = clone(pipeline)
+            fit_started = time.perf_counter()
             fold_pipeline.fit(X.iloc[train_index], y.iloc[train_index])
+            training_time_sec += time.perf_counter() - fit_started
             deployment_bundle = {"pipeline": fold_pipeline, "target_label_encoder": label_encoder}
             fold_flash_sizes_kb.append(max(1, (len(pickle.dumps(deployment_bundle)) + 1023) // 1024))
             predictions = fold_pipeline.predict(X.iloc[test_index])
-            score = _evaluate(config, y.iloc[test_index], predictions)
+            score = _evaluate(config, y.iloc[test_index], predictions, label_encoder)
             fold_scores.append(score)
             score_extraction = _ScoreExtraction()
             if config.task.type == "classification":
@@ -386,7 +433,7 @@ def _run_model_grid_search_with_oof(
                         ))
                     else:
                         predictions = threshold_predictions
-                        score = _evaluate(config, y.iloc[test_index], predictions)
+                        score = _evaluate(config, y.iloc[test_index], predictions, label_encoder)
                         fold_scores[-1] = score
                         logs.append(
                             f"Applied OOF-derived decision threshold for {model_id}: "
@@ -470,6 +517,7 @@ def _run_model_grid_search_with_oof(
             "available_parameter_combinations": available_combinations,
             "actual_trials": len(trials),
             "trial_quota_limited_by_grid": allocated_trials is not None and available_combinations < allocated_trials,
+            "training_time_sec": training_time_sec,
         },
         best_trial_id=best_trial_id,
         best_oof=best_oof,
@@ -540,12 +588,63 @@ def _apply_decision_threshold(score, threshold, target_label, label_encoder=None
     return np.where(target_scores >= threshold, target_class, other_class)
 
 
+def _benchmark_model_inference(config, model_id, best_params, X, y, preprocessor) -> dict[str, Any]:
+    """Benchmark one-row end-to-end Pipeline prediction after a full-data refit."""
+    if X.empty:
+        return {
+            "inference_status": "not_generated",
+            "inference_unavailable_reason": "benchmark_sample_unavailable",
+        }
+    try:
+        model_config = next((item for item in config.models if item.id == model_id), None)
+        effective_params = dict(best_params)
+        if model_config and model_config.class_weight_policy:
+            effective_params["class_weight"] = model_config.class_weight_policy
+        pipeline = Pipeline(steps=[
+            ("preprocess", clone(preprocessor)),
+            ("model", build_model(model_id, config.task.type, effective_params, config.experiment.random_seed)),
+        ])
+        pipeline.fit(X, y)
+        sample = X.iloc[:1]
+        for _ in range(INFERENCE_WARMUP_RUNS):
+            pipeline.predict(sample)
+        timings = []
+        for _ in range(INFERENCE_BENCHMARK_REPEATS):
+            started = time.perf_counter()
+            pipeline.predict(sample)
+            timings.append((time.perf_counter() - started) * 1000 / len(sample))
+        return {
+            "inference_status": "available",
+            "inference_latency_median_ms": float(np.median(timings)),
+            "inference_latency_p95_ms": float(np.percentile(timings, 95)),
+            "inference_benchmark_samples": len(sample),
+            "inference_benchmark_repeats": INFERENCE_BENCHMARK_REPEATS,
+        }
+    except Exception as exc:
+        return {
+            "inference_status": "generation_failed",
+            "inference_unavailable_reason": f"{type(exc).__name__}: {exc}",
+            "inference_benchmark_samples": 1,
+            "inference_benchmark_repeats": INFERENCE_BENCHMARK_REPEATS,
+        }
+
+
+def _configured_positive_label(config: ExperimentConfig, model_id: str):
+    model_config = next((item for item in config.models if item.id == model_id), None)
+    return model_config.threshold_target_label if model_config and model_config.threshold_target_label is not None else config.task.positive_label
+
+
 def _build_artifact_safely(
     config: ExperimentConfig,
     model_id: str,
     execution: _ModelSearchExecution,
     detail_level: str,
     failures: list[ArtifactGenerationFailure],
+    fit_time_sec: Optional[float] = None,
+    search_evaluation_time_sec: Optional[float] = None,
+    inference_benchmark: Optional[dict[str, Any]] = None,
+    learning_curve: Optional[LearningCurveArtifact] = None,
+    permutation_importance: Optional[PermutationImportanceArtifact] = None,
 ) -> Optional[EvaluationArtifact]:
     try:
         artifact = build_evaluation_artifact(
@@ -559,11 +658,22 @@ def _build_artifact_safely(
             random_seed=config.experiment.random_seed,
             detail_level=detail_level,
             regression_point_limit=1500,
+            fold_scores=execution.model_result.get("best_fold_scores"),
+            fit_time_sec=fit_time_sec,
+            search_evaluation_time_sec=search_evaluation_time_sec,
+            model_size_kb=execution.best_flash_kb,
+            inference_benchmark=inference_benchmark,
+            best_params=execution.model_result.get("best_params"),
+            learning_curve=learning_curve,
+            permutation_importance=permutation_importance,
+            positive_label=_configured_positive_label(config, model_id),
         )
-        if execution.score_warnings:
-            artifact = artifact.model_copy(
-                update={"warnings": [*artifact.warnings, *execution.score_warnings]}
-            )
+        diagnostic_warnings = _diagnostic_warnings(artifact)
+        combined_warnings = _dedupe_warnings([
+            *artifact.warnings, *execution.score_warnings, *diagnostic_warnings,
+        ])
+        if combined_warnings != artifact.warnings:
+            artifact = artifact.model_copy(update={"warnings": combined_warnings})
         return artifact
     except Exception as exc:
         failures.append(ArtifactGenerationFailure(
@@ -572,6 +682,67 @@ def _build_artifact_safely(
             message=f"{detail_level} artifact generation failed: {exc}",
         ))
         return None
+
+
+def _diagnostic_warnings(artifact: EvaluationArtifact) -> list[EvaluationWarning]:
+    warnings: list[EvaluationWarning] = []
+    curve = artifact.learning_curve
+    if curve and curve.status == "available" and curve.points:
+        final = curve.points[-1]
+        gap = final.train_score - final.validation_score if curve.metric_direction == "maximize" else final.validation_score - final.train_score
+        if gap > 0.05:
+            warnings.append(EvaluationWarning(
+                code="LEARNING_CURVE_GENERALIZATION_GAP",
+                message=f"学习曲线末端训练与验证分数差为 {gap:.4f}，可能存在泛化差距。",
+            ))
+        if len(curve.points) >= 3:
+            earlier = curve.points[-3].validation_score
+            improvement = final.validation_score - earlier if curve.metric_direction == "maximize" else earlier - final.validation_score
+            if improvement > 0.03:
+                warnings.append(EvaluationWarning(
+                    code="LEARNING_CURVE_DATA_SIGNAL",
+                    message=f"验证分数在后段随训练数据增加改善 {improvement:.4f}，更多数据可能仍有收益。",
+                    severity="info",
+                ))
+    if curve and curve.status in {"generation_failed", "unavailable", "not_generated"}:
+        warnings.append(EvaluationWarning(code="LEARNING_CURVE_UNAVAILABLE", message="学习曲线未能完整生成。", severity="info"))
+    importance = artifact.permutation_importance
+    if importance and importance.status in {"generation_failed", "unavailable", "not_generated"}:
+        warnings.append(EvaluationWarning(code="PERMUTATION_IMPORTANCE_UNAVAILABLE", message="排列特征重要性未能完整生成。", severity="info"))
+    return warnings
+
+
+def _dedupe_warnings(warnings: list[EvaluationWarning]) -> list[EvaluationWarning]:
+    result_by_code: dict[str, EvaluationWarning] = {}
+    severity_rank = {"info": 0, "warning": 1, "critical": 2}
+    for warning in warnings:
+        previous = result_by_code.get(warning.code)
+        if previous is None or severity_rank[warning.severity] > severity_rank[previous.severity]:
+            result_by_code[warning.code] = warning
+    return list(result_by_code.values())
+
+
+def _build_diagnostics_safely(**kwargs):
+    config = kwargs["config"]
+    try:
+        return build_best_model_diagnostics(**kwargs)
+    except Exception as exc:
+        reason = f"{type(exc).__name__}: {exc}"
+        return (
+            LearningCurveArtifact(
+                status="generation_failed", metric=config.metric.primary,
+                metric_direction=config.metric.direction,
+                validation_strategy=config.validation.strategy,
+                random_seed=config.experiment.random_seed,
+                unavailable_reason=reason,
+            ),
+            PermutationImportanceArtifact(
+                status="generation_failed", metric=config.metric.primary,
+                metric_direction=config.metric.direction,
+                random_seed=config.experiment.random_seed,
+                unavailable_reason=reason,
+            ),
+        )
 
 
 def _evaluation_task_type(config: ExperimentConfig, predictions: OOFPredictionData) -> str:
@@ -648,9 +819,12 @@ def _build_preprocessor(X: pd.DataFrame) -> ColumnTransformer:
     return ColumnTransformer(transformers=transformers)
 
 
-def _evaluate(config: ExperimentConfig, y_true, y_pred) -> float:
+def _evaluate(config: ExperimentConfig, y_true, y_pred, label_encoder=None) -> float:
     if config.task.type == "classification":
-        return evaluate_classification(y_true, y_pred, config.metric.primary)
+        positive = None
+        if config.task.positive_label is not None and label_encoder is not None:
+            positive = next((index for index, value in enumerate(label_encoder.classes_) if str(value) == str(config.task.positive_label)), None)
+        return evaluate_classification(y_true, y_pred, config.metric.primary, positive)
     return evaluate_regression(y_true, y_pred, config.metric.primary)
 
 

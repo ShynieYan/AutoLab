@@ -14,6 +14,24 @@ import { FeedbackState } from "../feedback/FeedbackState";
 import { capabilityLevelLabel, metricLabel } from "../presentation/displayLabels";
 
 const NONE = "__none__";
+type DetailedTaskType = "binary_classification" | "multiclass_classification" | "regression";
+
+const metricOptionsByTask: Record<DetailedTaskType, AIReview["configuration_options"]["metrics"]> = {
+  binary_classification: [
+    { value: "f1", label: "F1", description: "综合评价查准率与查全率，适合二分类任务。" },
+    { value: "macro_f1", label: "Macro F1", description: "平等评价两个类别，适合类别不均衡数据。" },
+    { value: "accuracy", label: "Accuracy", description: "评价总体预测正确率，适合类别相对均衡的数据。" },
+  ],
+  multiclass_classification: [
+    { value: "macro_f1", label: "Macro F1", description: "平等评价每个类别，适合多分类任务。" },
+    { value: "accuracy", label: "Accuracy", description: "评价总体预测正确率，适合类别相对均衡的数据。" },
+  ],
+  regression: [
+    { value: "rmse", label: "RMSE", description: "对较大预测误差更敏感。" },
+    { value: "mae", label: "MAE", description: "直接反映平均绝对预测误差。" },
+    { value: "r2", label: "R²", description: "评价模型对目标变量波动的解释程度。" },
+  ],
+};
 
 type Props = {
   dataset: DatasetSummary;
@@ -62,11 +80,15 @@ export function ExperimentSettingsPanel(props: Props) {
   );
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [agentMode, setAgentMode] = useState<LLMSettings["agent_mode_effective"]>("rule_based");
+  const selectedTarget = String(decisions.target?.value ?? review.dataset_facts.target_column ?? "");
+  const targetColumn = dataset.column_summaries.find((column) => column.name === selectedTarget);
+  const inferredTask = inferDetailedTask(dataset.rows, targetColumn?.dtype, targetColumn?.unique_count);
+  const effectiveTask = (decisions.task_type?.value as DetailedTaskType | undefined) ?? inferredTask;
 
   useEffect(() => {
     let active = true;
     void getModelCapabilities(
-      review.dataset_facts.task_type === "regression"
+      effectiveTask === "regression"
         ? "regression"
         : "classification",
     )
@@ -82,7 +104,7 @@ export function ExperimentSettingsPanel(props: Props) {
     return () => {
       active = false;
     };
-  }, [review.dataset_facts.task_type]);
+  }, [effectiveTask]);
 
   useEffect(() => {
     void getLLMSettings().then((value) => setAgentMode(value.agent_mode_effective)).catch(() => setAgentMode("rule_based"));
@@ -98,6 +120,36 @@ export function ExperimentSettingsPanel(props: Props) {
   const groupQuestion = review.questions.find(
     (item) => item.question_code === "CONFIRM_GROUP",
   );
+  const positiveClassOptions = [...new Set(dataset.preview
+    .map((row) => row[selectedTarget])
+    .filter((value) => value !== null && value !== undefined)
+    .map(String))];
+  const usesGroup = decisions.group?.value !== null && decisions.group?.value !== undefined;
+  const selectedGroupCount = usesGroup
+    ? dataset.column_summaries.find((column) => column.name === String(decisions.group?.value))?.unique_count ?? 0
+    : 0;
+  const targetClassCounts = positiveClassOptions.map((label) => dataset.preview.filter((row) => String(row[selectedTarget]) === label).length);
+  const minimumClassCount = Math.min(...targetClassCounts);
+  const taskValidationOptions: AIReview["configuration_options"]["validations"] = [
+    {
+      value: effectiveTask === "regression" ? "k_fold" : "stratified_k_fold",
+      label: effectiveTask === "regression" ? "五折交叉验证" : "分层五折交叉验证",
+      description: effectiveTask === "regression" ? "将样本划分为五折，适合回归任务。" : "保持各折类别比例，适合分类任务。",
+    },
+    { value: "group_k_fold", label: "分组五折交叉验证", description: "按主体字段划分五折，至少需要 5 个不同分组。" },
+    { value: "leave_one_group_out", label: "留一组验证", description: "每次留出一个完整分组进行验证。" },
+  ];
+  const validationOptions = taskValidationOptions.filter((option) =>
+    usesGroup
+      ? option.value === "group_k_fold" || option.value === "leave_one_group_out"
+      : option.value === "stratified_k_fold" || option.value === "k_fold",
+  ).map((option) => option.value === "stratified_k_fold" && Number.isFinite(minimumClassCount) && minimumClassCount < 5
+    ? { ...option, available: false, unavailable_reason: `最少类别只有 ${minimumClassCount} 条样本，分层五折要求每类至少 5 条。` }
+    : option.value === "group_k_fold" && selectedGroupCount < 5
+    ? { ...option, available: false, unavailable_reason: `当前只有 ${selectedGroupCount} 个 Group，分组五折至少需要 5 个。` }
+    : option.value === "leave_one_group_out" && selectedGroupCount < 2
+      ? { ...option, available: false, unavailable_reason: "留一组验证至少需要 2 个 Group。" }
+      : option);
   const configurable = true;
   const expert = false;
   const selectedModels = Array.isArray(decisions.models?.value)
@@ -139,7 +191,7 @@ export function ExperimentSettingsPanel(props: Props) {
     : review.configuration_options.models.map((item) => ({
         model_id: item.value,
         display_name_cn: item.label,
-        task_type: "classification",
+        task_type: effectiveTask === "regression" ? "regression" : "classification",
         available: item.available !== false,
         dependency_status: item.available === false ? "missing" : "available",
         dependency_requirement: null,
@@ -280,6 +332,36 @@ export function ExperimentSettingsPanel(props: Props) {
               <small>系统未检测到疑似分组字段；仍可手动选择，选择后该字段将从特征候选中排除。</small>
             </label>
           )}
+          <label className="settings-form-field">
+            任务类型
+            <select
+              value={String(decisions.task_type?.value ?? NONE)}
+              onChange={(event) => optionalDecision(
+                "task_type",
+                event.target.value,
+                "用户根据目标变量语义明确指定任务类型。",
+              )}
+            >
+              <option value={NONE}>自动识别（当前：{taskTypeLabel(inferredTask)}）</option>
+              <option value="binary_classification" disabled={targetColumn?.unique_count !== 2}>二分类</option>
+              <option value="multiclass_classification" disabled={!canUseMulticlass(dataset.rows, targetColumn?.dtype, targetColumn?.unique_count)}>多分类</option>
+              <option value="regression" disabled={!isNumericType(targetColumn?.dtype)}>回归</option>
+            </select>
+            <small>默认根据目标列类型与唯一值数量识别；仅允许选择与目标数据兼容的任务。</small>
+          </label>
+          {effectiveTask === "binary_classification" ? (
+            <label className="settings-form-field">
+              正类 *
+              <select
+                value={String(decisions.positive_class?.value ?? "")}
+                onChange={(event) => onDecision("positive_class", event.target.value, "用户确认该标签为二分类正类。")}
+              >
+                <option value="">请选择正类</option>
+                {positiveClassOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+              <small>用于 F1、Precision、Recall、ROC / PR 及阈值优化的统一解释。</small>
+            </label>
+          ) : null}
         </div>
       </section>
 
@@ -306,7 +388,7 @@ export function ExperimentSettingsPanel(props: Props) {
                 label={`评价指标${expert ? " *" : ""}`}
                 description="用于比较候选模型并选择最佳结果。"
                 value={String(decisions.metric?.value ?? NONE)}
-                options={review.configuration_options.metrics}
+                options={metricOptionsByTask[effectiveTask]}
                 allowAuto={!expert}
                 onChange={(value) =>
                   optionalDecision("metric", value, "用户明确指定评价指标。")
@@ -316,7 +398,7 @@ export function ExperimentSettingsPanel(props: Props) {
                 label={`验证策略${expert ? " *" : ""}`}
                 description="决定训练集与验证集的划分方式。"
                 value={String(decisions.validation?.value ?? NONE)}
-                options={review.configuration_options.validations}
+                options={validationOptions}
                 allowAuto={!expert}
                 onChange={(value) =>
                   optionalDecision(
@@ -346,7 +428,7 @@ export function ExperimentSettingsPanel(props: Props) {
 
         <fieldset className="model-option-fieldset compact-selector-fieldset">
           <legend className="settings-section-title">2.2 特征范围</legend>
-          <p className="settings-section-description">系统默认推荐合适特征，也可以手动选择。</p>
+          <p className="settings-section-description">默认使用目标列和分组列之外的可用字段，也可以手动选择。</p>
           <div className="range-mode-control">
             <label>
               选择方式
@@ -360,8 +442,7 @@ export function ExperimentSettingsPanel(props: Props) {
                   else setFeatureValues(availableFeatures.map((item) => item.name));
                 }}
               >
-                <option value="auto">自动推荐特征</option>
-                <option value="all">使用全部特征</option>
+                <option value="auto">自动使用可用字段</option>
                 <option value="manual">手动选择特征</option>
               </select>
             </label>
@@ -1003,12 +1084,38 @@ function OptionSelect({
       <select value={value} onChange={(event) => onChange(event.target.value)}>
         <option value={NONE}>{allowAuto ? "采用推荐方案" : "请选择"}</option>
         {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
+          <option key={option.value} value={option.value} disabled={option.available === false}>
+            {option.label}{option.available === false && option.unavailable_reason ? `（${option.unavailable_reason}）` : ""}
           </option>
         ))}
       </select>
       {description ? <small>{description}</small> : null}
     </label>
   );
+}
+
+function inferDetailedTask(rows: number, dtype?: string, uniqueCount?: number): DetailedTaskType {
+  if (!dtype || uniqueCount === undefined) return "binary_classification";
+  const normalized = dtype.toLowerCase();
+  const categorical = ["string", "category", "bool", "object"].includes(normalized) ||
+    (normalized === "int" && uniqueCount <= Math.max(10, Math.floor(rows * 0.2)));
+  if (!categorical) return "regression";
+  return uniqueCount === 2 ? "binary_classification" : "multiclass_classification";
+}
+
+function canUseMulticlass(rows: number, dtype?: string, uniqueCount?: number): boolean {
+  if (uniqueCount === undefined || uniqueCount < 3) return false;
+  return !isNumericType(dtype) || uniqueCount <= Math.max(50, Math.floor(rows * 0.2));
+}
+
+function isNumericType(dtype?: string): boolean {
+  return Boolean(dtype && ["int", "integer", "float", "float64", "float32", "number", "decimal"].includes(dtype.toLowerCase()));
+}
+
+function taskTypeLabel(task: DetailedTaskType): string {
+  return {
+    binary_classification: "二分类",
+    multiclass_classification: "多分类",
+    regression: "回归",
+  }[task];
 }

@@ -52,5 +52,5 @@ test("confusion matrix rows preserve actual rows and predicted columns", () => {
 
 test("warning mapping keeps known and unknown warnings visible", () => {
   assert.match(evaluationWarningMessage("POSITIVE_LABEL_UNAVAILABLE"), /正类/);
-  assert.match(evaluationWarningMessage("UNKNOWN_FUTURE_WARNING"), /未识别/);
+  assert.match(evaluationWarningMessage("UNKNOWN_FUTURE_WARNING", "原始后端提示"), /UNKNOWN_FUTURE_WARNING：原始后端提示/);
 });

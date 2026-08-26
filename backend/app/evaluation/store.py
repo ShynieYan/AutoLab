@@ -9,7 +9,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from app.automl.execution_bundle import ArtifactGenerationFailure
-from app.evaluation.schemas import EvaluationArtifact
+from app.evaluation.schemas import EvaluationArtifact, ModelComparisonSummary
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -39,14 +39,17 @@ class PersistentEvaluationArtifactStore:
         self._artifacts: dict[str, dict[str, dict]] = {}
         self._generation_failures: dict[str, list[dict]] = {}
         self._store_failures: dict[str, list[dict]] = {}
+        self._comparison_summaries: dict[str, dict] = {}
         self._loaded_runs: set[str] = set()
         self._lock = RLock()
 
-    def save_run_artifacts(self, run_id, artifacts, failures) -> None:
+    def save_run_artifacts(self, run_id, artifacts, failures, comparison_summary=None) -> None:
         self._validate_id(run_id, "run_id")
         with self._lock:
             self._ensure_loaded(run_id)
             self._generation_failures[run_id] = [item.model_dump(mode="json") for item in failures]
+            if comparison_summary is not None:
+                self._comparison_summaries[run_id] = comparison_summary.model_dump(mode="json")
         for model_id, artifact in artifacts.items():
             try:
                 self._validate_id(model_id, "model_id")
@@ -77,6 +80,12 @@ class PersistentEvaluationArtifactStore:
             self._ensure_loaded(run_id)
             payload = deepcopy(self._artifacts.get(run_id, {}).get(model_id))
         return EvaluationArtifact.model_validate(payload) if payload is not None else None
+
+    def get_comparison_summary(self, run_id: str) -> Optional[ModelComparisonSummary]:
+        with self._lock:
+            self._ensure_loaded(run_id)
+            payload = deepcopy(self._comparison_summaries.get(run_id))
+        return ModelComparisonSummary.model_validate(payload) if payload is not None else None
 
     def get_artifact_failures(self, run_id: str) -> list[ArtifactGenerationFailure]:
         with self._lock:
@@ -115,6 +124,7 @@ class PersistentEvaluationArtifactStore:
             self._artifacts.pop(run_id, None)
             self._generation_failures.pop(run_id, None)
             self._store_failures.pop(run_id, None)
+            self._comparison_summaries.pop(run_id, None)
             self._loaded_runs.add(run_id)
             path = self._path(run_id)
             if path.exists():
@@ -134,6 +144,9 @@ class PersistentEvaluationArtifactStore:
             self._artifacts[run_id] = payload.get("artifacts", {})
             self._generation_failures[run_id] = payload.get("generation_failures", [])
             self._store_failures[run_id] = payload.get("store_failures", [])
+            comparison = payload.get("comparison_summary")
+            if comparison is not None:
+                self._comparison_summaries[run_id] = comparison
         except (OSError, ValueError, TypeError):
             self._store_failures.setdefault(run_id, []).append(ArtifactStoreFailure(
                 run_id=run_id, message="Persisted Artifact file could not be read."
@@ -144,7 +157,8 @@ class PersistentEvaluationArtifactStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_suffix(".tmp")
         payload = {
-            "schema_version": "1.0",
+            "schema_version": "1.2",
+            "comparison_summary": self._comparison_summaries.get(run_id),
             "artifacts": self._artifacts.get(run_id, {}),
             "generation_failures": self._generation_failures.get(run_id, []),
             "store_failures": self._store_failures.get(run_id, []),

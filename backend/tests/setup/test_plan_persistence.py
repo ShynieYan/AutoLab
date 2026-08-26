@@ -38,5 +38,5 @@ def test_persistence_contains_no_dataset_preview_or_original_rows(tmp_path) -> N
 
     assert '"preview": [' not in payload
     assert '"P0"' not in payload
-    assert '"阳性"' not in payload
+    assert '"positive_label": "阳性"' in payload
     assert registered.plan_id in payload

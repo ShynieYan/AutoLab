@@ -1,6 +1,7 @@
 import pytest
 
 from app.setup.plan_preview import SetupV2ValidationError, build_plan_preview_v2
+from app.setup.rule_review import build_ai_review
 from tests.setup.factories import make_classification_summary, make_request, user_decision
 
 
@@ -61,7 +62,7 @@ def test_all_required_experiment_decisions_have_traceable_chinese_reasons() -> N
     preview = build_plan_preview_v2(make_classification_summary(), make_request("hybrid"))
 
     assert set(preview.decisions) == {
-        "target", "group", "features", "metric", "validation", "models", "search_budget", "resource_constraints"
+        "target", "task_type", "group", "positive_class", "features", "metric", "validation", "models", "search_budget", "resource_constraints"
     }
     assert all(item.source in {"user", "planner", "default"} for item in preview.decisions.values())
     assert all(item.reason for item in preview.decisions.values())
@@ -129,3 +130,36 @@ def test_feature_and_resource_decisions_remain_user_locked_end_to_end() -> None:
     assert preview.plan.resource_constraints.ram_limit_enabled is False
     assert preview.decisions["resource_constraints"].source == "user"
     assert preview.decisions["resource_constraints"].locked is True
+
+
+def test_numeric_target_can_be_explicitly_overridden_to_regression() -> None:
+    summary = make_classification_summary()
+    summary.preview = [
+        {**row, "target": index % 2}
+        for index, row in enumerate(summary.preview)
+    ]
+    target = next(item for item in summary.column_summaries if item.name == "target")
+    target.dtype = "int"
+    request = make_request("hybrid", {
+        "task_type": user_decision("regression", "用户确认数值目标应按回归解释。"),
+    })
+    request.review = build_ai_review(summary)
+    request.field_decisions.pop("positive_class")
+
+    preview = build_plan_preview_v2(summary, request)
+
+    assert preview.plan.task.task_type == "regression"
+    assert preview.task_type.display_value == "回归"
+    assert preview.task_type.source == "user"
+    assert preview.decisions["positive_class"].value is None
+
+
+def test_incompatible_task_override_is_rejected() -> None:
+    request = make_request("hybrid", {
+        "task_type": user_decision("regression", "用户尝试覆盖任务类型。"),
+    })
+
+    with pytest.raises(SetupV2ValidationError) as error:
+        build_plan_preview_v2(make_classification_summary(), request)
+
+    assert error.value.fields == ["task_type"]

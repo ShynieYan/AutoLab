@@ -9,7 +9,6 @@ SUPPORTED_VALIDATION_STRATEGIES = {
     "group_k_fold",
     "stratified_k_fold",
     "k_fold",
-    "holdout",
 }
 GROUP_REQUIRED_VALIDATION_STRATEGIES = {"leave_one_group_out", "group_k_fold"}
 
@@ -139,6 +138,14 @@ def validate_plan(plan: ExperimentPlan) -> ValidationResult:
             )
         )
 
+    expected_non_group = "stratified_k_fold" if task_type == "classification" else "k_fold"
+    if validation_strategy in {"stratified_k_fold", "k_fold"} and validation_strategy != expected_non_group:
+        hard_errors.append(ValidationIssue(
+            level="error", code="validation_task_mismatch",
+            message=f"Validation strategy {validation_strategy} is not supported for {task_type} tasks.",
+            path="validation.strategy",
+        ))
+
     validation_group_column = plan.validation.group_column.strip() if plan.validation.group_column else None
     effective_group_column = validation_group_column or group_column
     if validation_strategy in GROUP_REQUIRED_VALIDATION_STRATEGIES and not effective_group_column:
@@ -150,6 +157,12 @@ def validate_plan(plan: ExperimentPlan) -> ValidationResult:
                 path="validation.group_column",
             )
         )
+    if validation_strategy in {"stratified_k_fold", "k_fold", "group_k_fold"} and plan.validation.folds != 5:
+        hard_errors.append(ValidationIssue(
+            level="error", code="validation_fold_count_invalid",
+            message="当前版本的 K-Fold 验证固定为 5 折。",
+            path="validation.folds",
+        ))
 
     if group_column and target_column and group_column == target_column:
         hard_errors.append(

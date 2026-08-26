@@ -38,9 +38,11 @@ class ExperimentDraft(BaseModel):
     experiment_name: str
     dataset_id: str
     target_column: str
+    task_type_override: Optional[Literal["binary_classification", "multiclass_classification", "regression"]] = None
     feature_mode: Literal["all_except_target", "manual"] = "all_except_target"
     feature_columns: list[str] = Field(default_factory=list)
     group_column: Optional[str] = None
+    positive_label: Optional[str] = None
     metric: str = "auto"
     validation_strategy: str = "auto"
     trial_budget: Literal["quick", "standard", "deep"] = "quick"

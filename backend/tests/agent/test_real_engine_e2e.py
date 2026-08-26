@@ -31,14 +31,17 @@ def _decision(value, reason: str) -> FieldDecision:
 
 def _service_for_dataset(tmp_path: Path, csv_path: Path, metric: str, budget: str, model_ids: Optional[list[str]] = None):
     summary = analyze_dataset(csv_path)
+    review = build_ai_review(summary)
+    positive_question = next((item for item in review.questions if item.question_code == "CONFIRM_POSITIVE_CLASS"), None)
     request = PlanPreviewV2Request(
         dataset_id=summary.dataset_id,
-        review=build_ai_review(summary),
+        review=review,
         control=ExperimentControl(mode="ai_auto"),
         field_decisions={
             "target": _decision("target", "验收数据的目标变量。"),
             "metric": _decision(metric, "真实链路验收固定主指标。"),
             "search_budget": _decision(budget, "真实链路验收搜索预算。"),
+            **({"positive_class": _decision(positive_question.options[0].value, "真实链路验收确认二分类正类。")} if positive_question else {}),
             **({"models": _decision(model_ids, "真实链路验收固定初始模型范围。") } if model_ids else {}),
         },
         experiment_name=f"agent-real-{metric}",

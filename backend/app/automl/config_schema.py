@@ -25,6 +25,7 @@ class DataBlock(BaseModel):
 class TaskBlock(BaseModel):
     type: Literal["classification", "regression"]
     subtype: Optional[str] = None
+    positive_label: Optional[str] = None
 
 
 class MetricBlock(BaseModel):

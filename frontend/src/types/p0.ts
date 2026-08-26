@@ -36,6 +36,7 @@ export type ExperimentDraft = {
   feature_mode: "all_except_target" | "manual";
   feature_columns: string[];
   group_column: string | null;
+  positive_label?: string | null;
   metric: string;
   validation_strategy: string;
   trial_budget: "quick" | "standard" | "deep";
@@ -74,6 +75,7 @@ export type PlanReason = {
 export type PlanTask = {
   task_type: "classification" | "regression";
   subtype?: string | null;
+  positive_label?: string | null;
   reasons: PlanReason[];
 };
 
@@ -309,6 +311,7 @@ export type ClassificationEvaluation = {
     | "user"
     | "conventional_boolean"
     | "conventional_numeric_one"
+    | "model_class_order"
     | "unavailable";
   confusion_matrix: ConfusionMatrixArtifact;
   class_metrics: ClassMetricItem[];
@@ -324,6 +327,10 @@ export type ClassificationEvaluation = {
   pr_auc: number | null;
   roc_curve: CurveArtifact | null;
   precision_recall_curve: CurveArtifact | null;
+  roc_status: "available" | "not_applicable" | "not_generated" | "generation_failed";
+  pr_status: "available" | "not_applicable" | "not_generated" | "generation_failed";
+  roc_unavailable_reason: string | null;
+  pr_unavailable_reason: string | null;
   score_source: "predict_proba" | "decision_function" | "unavailable";
   score_unavailable_reason: string | null;
 };
@@ -352,8 +359,73 @@ export type RegressionEvaluation = {
   sample_metadata: PlotSampleMetadata;
 };
 
+export type ResidualSummaryArtifact = {
+  mean: number | null; std: number | null; median: number | null;
+  p05: number | null; p25: number | null; p75: number | null; p95: number | null;
+  minimum: number | null; maximum: number | null;
+};
+
+export type FoldStabilityArtifact = {
+  metric: string;
+  scores: number[];
+  mean: number | null;
+  std: number | null;
+  minimum: number | null;
+  maximum: number | null;
+  fold_count: number;
+  status: "available" | "unavailable";
+  unavailable_reason: string | null;
+};
+
+export type ModelResourceArtifact = {
+  fit_time_sec: number | null;
+  search_evaluation_time_sec: number | null;
+  serialized_size_kb: number | null;
+  size_measurement: "serialized_deployment_bundle" | null;
+  inference_status: "available" | "not_applicable" | "not_generated" | "generation_failed";
+  inference_latency_median_ms: number | null;
+  inference_latency_p95_ms: number | null;
+  inference_benchmark_samples: number;
+  inference_benchmark_repeats: number;
+  inference_unavailable_reason: string | null;
+};
+
+export type DiagnosticStatus = "available" | "not_applicable" | "unavailable" | "generation_failed" | "not_generated";
+
+export type LearningCurveArtifact = {
+  status: DiagnosticStatus;
+  metric: string;
+  metric_direction: "maximize" | "minimize";
+  points: Array<{
+    train_fraction: number; train_size: number; train_score: number; validation_score: number;
+    train_score_std: number; validation_score_std: number; successful_folds: number;
+  }>;
+  requested_fractions: number[];
+  validation_strategy: string;
+  random_seed: number;
+  diagnostic_time_sec: number;
+  missing_reasons: string[];
+  unavailable_reason: string | null;
+};
+
+export type PermutationImportanceArtifact = {
+  status: DiagnosticStatus;
+  metric: string;
+  metric_direction: "maximize" | "minimize";
+  items: Array<{ rank: number; feature_name: string; importance_mean: number; importance_std: number }>;
+  n_repeats: number;
+  random_seed: number;
+  evaluated_folds: number;
+  evaluated_sample_count: number;
+  diagnostic_time_sec: number;
+  feature_limit: number;
+  truncated: boolean;
+  unavailable_reason: string | null;
+  limitations: string[];
+};
+
 export type EvaluationArtifact = {
-  schema_version: "1.0";
+  schema_version: "1.0" | "1.1" | "1.2";
   detail_level: "light" | "full";
   model_id: string;
   trial_id: number | string | null;
@@ -365,7 +437,47 @@ export type EvaluationArtifact = {
   scalar_metrics: Record<string, number | null>;
   classification: ClassificationEvaluation | null;
   regression: RegressionEvaluation | null;
+  residual_summary?: ResidualSummaryArtifact | null;
+  fold_stability?: FoldStabilityArtifact | null;
+  resources?: ModelResourceArtifact | null;
+  best_params?: Record<string, unknown>;
+  learning_curve?: LearningCurveArtifact | null;
+  permutation_importance?: PermutationImportanceArtifact | null;
   warnings: EvaluationWarning[];
+};
+
+export type ModelComparisonRow = {
+  rank: number | null;
+  model_id: string;
+  display_name: string;
+  model_type: string;
+  primary_metric: string;
+  primary_score: number | null;
+  fit_time_sec: number | null;
+  inference_status: "available" | "not_applicable" | "not_generated" | "generation_failed";
+  inference_latency_median_ms: number | null;
+  inference_latency_p95_ms: number | null;
+  model_size_kb: number | null;
+  fold_stability: FoldStabilityArtifact | null;
+  status: "completed" | "failed";
+  is_best: boolean;
+  detail_level: EvaluationDetailLevel;
+  roc_status: "available" | "not_applicable" | "not_generated" | "generation_failed";
+  pr_status: "available" | "not_applicable" | "not_generated" | "generation_failed";
+  warning_codes: string[];
+  error: string | null;
+};
+
+export type ModelComparisonSummary = {
+  schema_version: "1.1" | "1.2";
+  run_id: string | null;
+  task_type: "classification" | "regression";
+  primary_metric: string;
+  metric_direction: "maximize" | "minimize";
+  best_model_id: string | null;
+  rows: ModelComparisonRow[];
+  generation_failures: Array<{ model_id: string; code: string; message: string }>;
+  limitations: string[];
 };
 
 export type EvaluationModelSummary = {
@@ -410,6 +522,7 @@ export type ExperimentSummaryResponse = {
   evaluation_summary?: EvaluationSummary | null;
   experiment_source?: ExperimentSourceSummary | null;
   model_display_names?: Record<string, string>;
+  model_comparison?: ModelComparisonSummary | null;
 };
 
 export type ResultPresentationContext = {

@@ -56,7 +56,7 @@ export function AIExperimentInsight({
       <section className="insight-next-step"><div><span>下一步建议</span><strong>{recommendationLabel(analysis.recommendation)}</strong></div><small>Source: Analyst recommendation · 未调用LLM</small></section>
       <div className="ai-top-models">
         <h3>Top 5 Models</h3>
-        <div className="table-wrap studio-table-card"><table><thead><tr><th>Rank</th><th>Model</th><th>Metric</th><th>Score</th><th>Stability</th><th>Status</th></tr></thead><tbody>{result.ranking.slice(0, 5).map((row) => <tr key={row.model_id}><td>{row.rank}</td><td>{row.model_id}</td><td>{row.metric}</td><td>{Number.isFinite(row.score) ? row.score.toFixed(4) : "-"}</td><td>{modelStability(result, row.model_id)}</td><td>{row.model_id === insight.recommendedModel ? "Recommended" : "Completed"}</td></tr>)}</tbody></table></div>
+        <div className="table-wrap studio-table-card"><table><thead><tr><th>Rank</th><th>Model</th><th>Metric</th><th>Score</th><th>Status</th></tr></thead><tbody>{result.ranking.slice(0, 5).map((row) => <tr key={row.model_id}><td>{row.rank}</td><td>{row.model_id}</td><td>{row.metric}</td><td>{Number.isFinite(row.score) ? row.score.toFixed(4) : "-"}</td><td>{row.model_id === insight.recommendedModel ? "Recommended" : "Completed"}</td></tr>)}</tbody></table></div>
       </div>
     </section>
   );
@@ -81,14 +81,4 @@ function flashAssessment(result: ExperimentRunResult): string {
   const values = Object.values(report.flash_evaluations ?? {});
   const filtered = values.filter((item) => item.satisfied === false).length;
   return filtered ? `${filtered} model(s) filtered · ${report.flash_limit_kb} KB` : `Pass · ${report.flash_limit_kb} KB`;
-}
-
-function modelStability(result: ExperimentRunResult, modelId: string): string {
-  const values = result.metrics[modelId]?.best_fold_scores;
-  if (!Array.isArray(values)) return "Unavailable";
-  const scores = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-  if (scores.length < 2) return "Unavailable";
-  const mean = scores.reduce((sum, value) => sum + value, 0) / scores.length;
-  const standardDeviation = Math.sqrt(scores.reduce((sum, value) => sum + (value - mean) ** 2, 0) / scores.length);
-  return standardDeviation < 0.05 ? `Stable · σ ${standardDeviation.toFixed(3)}` : `Variable · σ ${standardDeviation.toFixed(3)}`;
 }

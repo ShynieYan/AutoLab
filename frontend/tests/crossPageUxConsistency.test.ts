@@ -73,14 +73,15 @@ test("详细方案使用唯一主确认按钮和轻量不可变快照说明", ()
   assert.match(plan, /onClick=\{onConfirm\}/);
 });
 
-test("详细方案与 Run 复用同一优化模式信息条且摘要网格保持平面", () => {
+test("详细方案保留模式信息条且 Run 将模式弱化为概览上下文", () => {
   assert.match(planPage, /className="agent-mode-strip plan-mode-strip"/);
-  assert.match(run, /className="agent-mode-strip"/);
+  assert.match(run, /className="agent-mode-context"/);
   assert.match(planPage, /当前优化模式：/);
   assert.match(planPage, /运行过程中调用 DeepSeek 生成候选建议/);
   assert.match(planPage, /Provider \/ Model：/);
   assert.match(styles, /\.agent-mode-strip \{[\s\S]*border: 1px solid[\s\S]*background:/);
   assert.match(styles, /\.agent-mode-strip p,[\s\S]*\.agent-mode-strip small \{[\s\S]*font-size: 13px/);
+  assert.match(styles, /\.agent-run-workspace \.agent-mode-context \{/);
   assert.match(styles, /\.plan-summary-panel \.plan-summary-list > div,[\s\S]*box-shadow: none/);
   assert.match(styles, /\.plan-summary-panel \.plan-summary-list > div:nth-child\(n\)[\s\S]*background: #fff/);
   assert.match(styles, /\.plan-summary-panel \.plan-summary-list dd \{[\s\S]*overflow-wrap: anywhere/);
@@ -104,10 +105,9 @@ test("Run 保留 DeepSeek 审计字段并统一折叠为高级证据", () => {
   for (const label of ["是否调用 DeepSeek", "是否生成建议", "安全检查", "是否被 Agent 自动采纳", "最终采用"]) {
     assert.ok(run.includes(label), `Run 缺少 DeepSeek 摘要：${label}`);
   }
-  assert.match(run, /<details className="llm-guidance-details compact-disclosure">/);
-  assert.doesNotMatch(run, /llm-guidance-details compact-disclosure" open/);
-  assert.match(run, /<details className="round-advanced-evidence compact-disclosure">/);
   assert.match(run, /<details className="studio-panel agent-technical-details agent-evidence-hub">/);
+  assert.equal((run.match(/<details className="agent-evidence-disclosure">/g) ?? []).length, 3);
+  assert.doesNotMatch(run, /agent-evidence-disclosure" open/);
   assert.match(run, /Proposal ID/);
   assert.match(run, /查看实验结果/);
 });

@@ -244,7 +244,12 @@ export const resultFixture = {
     { rank: 2, model_id: "gradient_boosting", score: 0.8214, metric: "macro_f1", best_params: { n_estimators: 120 }, fit_time_sec: 2.76 },
     { rank: 3, model_id: "logistic_regression", score: 0.7862, metric: "macro_f1", best_params: { C: 1 }, fit_time_sec: 0.42 },
   ],
-  metrics: { _validation: { strategy: "stratified_k_fold", fold_count: 5, warnings: [] } },
+  metrics: {
+    _validation: { strategy: "stratified_k_fold", fold_count: 5, warnings: [] },
+    random_forest: { best_fold_scores: [0.824, 0.851, 0.838, 0.856, 0.842], flash_kb: 384 },
+    gradient_boosting: { best_fold_scores: [0.801, 0.829, 0.816, 0.834, 0.827], flash_kb: 216 },
+    logistic_regression: { best_fold_scores: [0.774, 0.792, 0.781, 0.803, 0.781], flash_kb: 18 },
+  },
   failed_models: [],
   logs: runStatusFixture.log_lines,
 };
@@ -261,7 +266,7 @@ export const evaluationArtifactFixture = {
   model_id: "random_forest",
   reason: null,
   artifact: {
-    schema_version: "1.0",
+    schema_version: "1.1",
     detail_level: "full",
     model_id: "random_forest",
     trial_id: 17,
@@ -292,6 +297,26 @@ export const evaluationArtifactFixture = {
       score_unavailable_reason: null,
     },
     regression: null,
+    residual_summary: null,
+    fold_stability: { metric: "macro_f1", scores: [0.824, 0.851, 0.838, 0.856, 0.842], mean: 0.8422, std: 0.0112, minimum: 0.824, maximum: 0.856, fold_count: 5, status: "available", unavailable_reason: null },
+    resources: { fit_time_sec: 2.31, serialized_size_kb: 384, size_measurement: "serialized_deployment_bundle" },
+    best_params: { n_estimators: 160, max_depth: 8 },
+    learning_curve: {
+      status: "available", metric: "macro_f1", metric_direction: "maximize", validation_strategy: "stratified_k_fold", random_seed: 42, diagnostic_time_sec: 1.82, missing_reasons: [], unavailable_reason: null,
+      requested_fractions: [0.2, 0.4, 0.6, 0.8, 1],
+      points: [
+        { train_fraction: 0.2, train_size: 38, train_score: 0.94, validation_score: 0.72, train_score_std: 0.02, validation_score_std: 0.04, successful_folds: 5 },
+        { train_fraction: 0.4, train_size: 77, train_score: 0.92, validation_score: 0.77, train_score_std: 0.02, validation_score_std: 0.03, successful_folds: 5 },
+        { train_fraction: 0.6, train_size: 115, train_score: 0.91, validation_score: 0.80, train_score_std: 0.01, validation_score_std: 0.02, successful_folds: 5 },
+        { train_fraction: 0.8, train_size: 154, train_score: 0.90, validation_score: 0.825, train_score_std: 0.01, validation_score_std: 0.02, successful_folds: 5 },
+        { train_fraction: 1, train_size: 192, train_score: 0.895, validation_score: 0.842, train_score_std: 0.01, validation_score_std: 0.011, successful_folds: 5 },
+      ],
+    },
+    permutation_importance: {
+      status: "available", metric: "macro_f1", metric_direction: "maximize", n_repeats: 3, random_seed: 42, evaluated_folds: 5, evaluated_sample_count: 240, diagnostic_time_sec: 0.64, feature_limit: 100, truncated: false, unavailable_reason: null,
+      limitations: ["排列特征重要性表示打乱该字段后模型性能的变化，不代表因果关系；高度相关字段可能分摊重要性。"],
+      items: Array.from({ length: 18 }, (_, index) => ({ rank: index + 1, feature_name: `visual_feature_${String(index + 1).padStart(2, "0")}_长字段名称`, importance_mean: Math.max(0.002, 0.18 - index * 0.009), importance_std: 0.004 + index * 0.0005 })),
+    },
     warnings: [],
   },
 };
@@ -321,6 +346,8 @@ export const largeEvaluationArtifactFixture = {
       score_source: "unavailable",
       score_unavailable_reason: "多分类曲线未生成。",
     },
+    learning_curve: null,
+    permutation_importance: null,
     warnings: [{ code: "MULTICLASS_CURVES_DEFERRED", message: "多分类曲线暂未生成。", severity: "info" }],
   },
 };
@@ -353,13 +380,23 @@ export const summaryFixture = {
   evaluation_summary: {
     available: true,
     best_model_id: "random_forest",
-    models: [{ model_id: "random_forest", available: true, detail_level: "light", task_type: "binary_classification", scalar_metrics: evaluationArtifactFixture.artifact.scalar_metrics, prediction_coverage: evaluationArtifactFixture.artifact.prediction_coverage, warning_codes: [], confusion_matrix: evaluationArtifactFixture.artifact.classification.confusion_matrix, confusion_matrix_available_in_detail: true }],
+    models: [{ model_id: "random_forest", available: true, detail_level: "full", task_type: "binary_classification", scalar_metrics: evaluationArtifactFixture.artifact.scalar_metrics, prediction_coverage: evaluationArtifactFixture.artifact.prediction_coverage, warning_codes: [], confusion_matrix: evaluationArtifactFixture.artifact.classification.confusion_matrix, confusion_matrix_available_in_detail: true }],
     generation_failure_count: 0,
     store_failure_count: 0,
     unavailable_reason: null,
   },
   experiment_source: null,
   model_display_names: { logistic_regression: "逻辑回归分类器", random_forest: "随机森林分类器", gradient_boosting: "梯度提升分类器" },
+  model_comparison: {
+    schema_version: "1.1", run_id: visualRunId, task_type: "classification", primary_metric: "macro_f1", metric_direction: "maximize", best_model_id: "random_forest", generation_failures: [],
+    rows: [
+      { rank: 1, model_id: "random_forest", display_name: "随机森林分类器", model_type: "ensemble", primary_metric: "macro_f1", primary_score: 0.8421, fit_time_sec: 2.31, model_size_kb: 384, fold_stability: { metric: "macro_f1", scores: [0.824, 0.851, 0.838, 0.856, 0.842], mean: 0.8422, std: 0.0112, minimum: 0.824, maximum: 0.856, fold_count: 5, status: "available", unavailable_reason: null }, status: "completed", is_best: true, detail_level: "full", warning_codes: [], error: null },
+      { rank: 2, model_id: "gradient_boosting", display_name: "具有非常长名称用于验证布局的梯度提升分类器", model_type: "boosting", primary_metric: "macro_f1", primary_score: 0.8214, fit_time_sec: 2.76, model_size_kb: 216, fold_stability: { metric: "macro_f1", scores: [0.801, 0.829, 0.816, 0.834, 0.827], mean: 0.8214, std: 0.0116, minimum: 0.801, maximum: 0.834, fold_count: 5, status: "available", unavailable_reason: null }, status: "completed", is_best: false, detail_level: "light", warning_codes: [], error: null },
+      { rank: 3, model_id: "logistic_regression", display_name: "逻辑回归分类器", model_type: "linear", primary_metric: "macro_f1", primary_score: 0.7862, fit_time_sec: 0.42, model_size_kb: 18, fold_stability: { metric: "macro_f1", scores: [0.774, 0.792, 0.781, 0.803, 0.781], mean: 0.7862, std: 0.0101, minimum: 0.774, maximum: 0.803, fold_count: 5, status: "available", unavailable_reason: null }, status: "completed", is_best: false, detail_level: "light", warning_codes: [], error: null },
+      { rank: null, model_id: "svm", display_name: "支持向量机分类器", model_type: "kernel", primary_metric: "macro_f1", primary_score: null, fit_time_sec: null, model_size_kb: null, fold_stability: null, status: "failed", is_best: false, detail_level: "unavailable", warning_codes: [], error: "训练数据不满足模型约束" },
+    ],
+    limitations: ["模型大小为序列化部署 bundle 的大小，不代表目标设备 Flash 实测结果。", "Fold 稳定性和资源信息不参与最佳模型选择。"],
+  },
 };
 
 export const reportFixture = {

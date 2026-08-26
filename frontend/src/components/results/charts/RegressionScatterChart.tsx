@@ -28,6 +28,7 @@ export function RegressionScatterChart({ evaluation, mode }: { evaluation: Regre
     );
   }, [domains, evaluation.points, mode]);
   const selected = selectedIndex === null ? null : coordinates[selectedIndex] ?? null;
+  const lightArtifactWithoutPoints = evaluation.sample_metadata.original_count > 0 && evaluation.sample_metadata.display_count === 0;
   const predictionMode = mode === "prediction";
   const title = predictionMode ? "Prediction vs Truth" : "Residual Plot";
   const description = predictionMode
@@ -40,8 +41,8 @@ export function RegressionScatterChart({ evaluation, mode }: { evaluation: Regre
     if (key === "ArrowLeft" || key === "ArrowUp") setSelectedIndex(Math.max(0, current - 1));
   };
   return (
-    <ChartFrame title={title} description={description} metadata={<><span><strong>Showing</strong>{evaluation.sample_metadata.display_count} / {evaluation.sample_metadata.original_count}</span>{evaluation.sample_metadata.sampled ? <span><strong>Sampling</strong>Deterministic display</span> : null}</>}>
-      {!domains || !coordinates.length ? <ChartEmptyState message="Regression plot data is not available." /> : (
+    <ChartFrame title={title} description={description} metadata={<><span><strong>展示点数</strong>{evaluation.sample_metadata.display_count} / {evaluation.sample_metadata.original_count}</span>{evaluation.sample_metadata.sampled ? <span><strong>采样方式</strong>确定性展示采样</span> : null}</>}>
+      {!domains || !coordinates.length ? <ChartEmptyState message={lightArtifactWithoutPoints ? "当前非最佳模型仅保存轻量评估，未保存逐点预测数据，因此无法绘制该曲线。" : "未保存可用的回归绘图数据。"} /> : (
         <div className="svg-chart-wrap" onPointerMove={(event) => {
           const element = event.target as Element;
           const indexValue = element.getAttribute("data-point-index");
